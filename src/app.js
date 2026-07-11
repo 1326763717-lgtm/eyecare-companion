@@ -305,6 +305,13 @@ function formatWeekdays(weekdays) {
 
 function renderTemplateButton(template) {
   const isSelected = !editingPlanId && selectedPlanTemplateId === template.id;
+  const templateIcons = {
+    learning: "calendar",
+    reading: "eye",
+    phone: "bubble",
+    video: "spark",
+    custom: "leaf"
+  };
 
   return `
     <button
@@ -313,8 +320,11 @@ function renderTemplateButton(template) {
       data-plan-template="${template.id}"
       aria-pressed="${isSelected}"
     >
-      <strong>${template.label}</strong>
-      <span>${template.startTime} - ${template.endTime}</span>
+      <span class="plan-template-icon">${renderIcon(templateIcons[template.id] || "calendar", "plan-template-symbol")}</span>
+      <span class="plan-template-copy">
+        <strong>${template.label}</strong>
+        <span class="plan-template-time">${template.startTime} - ${template.endTime}</span>
+      </span>
     </button>
   `;
 }
@@ -418,7 +428,20 @@ function renderPlanCard(plan) {
       <div class="plan-card-main">
         <span class="plan-scene">${SCENE_LABELS[plan.sceneType] || "自定义"}</span>
         <h3>${escapeHtml(plan.name)}</h3>
-        <p>${formatWeekdays(plan.weekdays)} · ${plan.startTime} - ${plan.endTime} · ${plan.reminderIntervalMinutes} 分钟</p>
+        <div class="plan-card-meta">
+          <span class="plan-meta-item plan-meta-item--weekdays">
+            <small>适用</small>
+            <strong>${formatWeekdays(plan.weekdays)}</strong>
+          </span>
+          <span class="plan-meta-item">
+            <small>时段</small>
+            <strong>${plan.startTime} - ${plan.endTime}</strong>
+          </span>
+          <span class="plan-meta-item">
+            <small>间隔</small>
+            <strong>${plan.reminderIntervalMinutes} 分钟</strong>
+          </span>
+        </div>
       </div>
       <div class="plan-card-actions">
         <button type="button" data-plan-edit="${plan.id}">编辑</button>
