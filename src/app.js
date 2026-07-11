@@ -1,0 +1,770 @@
+import {
+  clearLocalRecords,
+  createProtectionPlanDraft,
+  deleteProtectionPlan,
+  exportLocalRecords,
+  formatLocalDataSummary,
+  getActiveProtectionPlanContext,
+  importLocalRecords,
+  loadLocalRecords,
+  PROTECTION_PLAN_TEMPLATES,
+  REMINDER_INTERVAL_OPTIONS,
+  saveProtectionPlan,
+  toggleProtectionPlan
+} from "./localData.js";
+
+export const NAV_ITEMS = [
+  { id: "home", label: "首页", icon: "home" },
+  { id: "plans", label: "计划", icon: "calendar" },
+  { id: "recovery", label: "恢复", icon: "leaf" },
+  { id: "data", label: "数据", icon: "bars" },
+  { id: "mine", label: "我的", icon: "user" }
+];
+
+export const MASCOT_IMAGES = {
+  tired: "./assets/mascots/mascot-tired.png",
+  calm: "./assets/mascots/mascot-recovery-guide.png",
+  fresh: "./assets/mascots/mascot-complete.png",
+  growth: "./assets/mascots/mascot-growth.png"
+};
+
+export const PAGES = {
+  home: {
+    greeting: "下午好",
+    question: "你的眼睛感觉如何？",
+    mood: "眼睛有点累了，适合做一次短短的离屏恢复。",
+    mascot: "tired",
+    metrics: [
+      { label: "用眼负荷", value: "68", status: "偏高", icon: "eye", tone: "green" },
+      { label: "恢复节奏", value: "23", status: "待恢复", icon: "bubble", tone: "blue" }
+    ],
+    alert: {
+      title: "该离屏恢复了",
+      detail: "今日用眼已达到 3 小时",
+      message: "这次很短，完成后再继续。",
+      icon: "warning",
+      actions: ["开始恢复", "查看数据详情"]
+    },
+    sectionTitle: "快速放松",
+    list: [
+      { title: "闭眼放松", detail: "深呼吸 1 分钟可以帮你缓解焦虑", tone: "green" },
+      { title: "眼动恢复", detail: "做一次轻量眼动训练", tone: "blue" },
+      { title: "离屏远眺", detail: "让眼睛离开屏幕 30 秒", tone: "mint" }
+    ]
+  },
+  plans: {
+    greeting: "护眼计划",
+    question: "把提醒放进真实场景里",
+    mood: "选择一个熟悉的用眼场景，提醒会更容易坚持",
+    mascot: "calm",
+    metrics: [
+      { label: "默认间隔", value: "40", status: "分钟", icon: "clock", tone: "green" },
+      { label: "计划模板", value: "5", status: "个", icon: "calendar", tone: "blue" }
+    ],
+    alert: {
+      title: "当前没有启用中的计划",
+      detail: "可以先从学习、阅读、刷手机或看视频开始",
+      message: "创建计划后，首页会自动展示当前用眼状态。",
+      icon: "calendar",
+      actions: ["新建护眼计划", "查看模板"]
+    },
+    sectionTitle: "计划入口",
+    list: [
+      { title: "学习", detail: "适合长时间作业或复习", tone: "green" },
+      { title: "阅读", detail: "适合纸书和电子书场景", tone: "blue" },
+      { title: "刷手机", detail: "适合短间隔温和提醒", tone: "warm" }
+    ]
+  },
+  recovery: {
+    greeting: "恢复",
+    question: "先做一次短短的离屏恢复吧",
+    mood: "30 秒就够，重点是让视线离开屏幕",
+    mascot: "fresh",
+    metrics: [
+      { label: "推荐方式", value: "30", status: "秒", icon: "eye", tone: "green" },
+      { label: "可选恢复", value: "3", status: "种", icon: "leaf", tone: "blue" }
+    ],
+    alert: {
+      title: "推荐 30 秒离屏远眺",
+      detail: "倒计时期间尽量把手机放下",
+      message: "我们做一次很短的离屏恢复吧。",
+      icon: "spark",
+      actions: ["开始 30 秒恢复", "稍后提醒"]
+    },
+    sectionTitle: "恢复方式",
+    list: [
+      { title: "离屏远眺", detail: "第一版主恢复动作", tone: "green" },
+      { title: "呼吸放松", detail: "适合夜间或压力场景", tone: "blue" },
+      { title: "眼动训练", detail: "作为可选引导使用", tone: "warm" }
+    ]
+  },
+  data: {
+    greeting: "数据",
+    question: "看见用眼负荷与恢复节奏",
+    mood: "这里展示行为估算，不代表医学检测结果",
+    mascot: "calm",
+    metrics: [
+      { label: "用眼负荷", value: "待", status: "记录", icon: "bars", tone: "green" },
+      { label: "恢复节奏", value: "待", status: "记录", icon: "bubble", tone: "blue" }
+    ],
+    alert: {
+      title: "指标用于习惯提醒",
+      detail: "根据用眼计时和恢复记录估算",
+      message: "数据页会帮助你理解节奏，不制造医学焦虑。",
+      icon: "bars",
+      actions: ["查看今日概览", "指标说明"]
+    },
+    sectionTitle: "数据概览",
+    list: [
+      { title: "今日用眼", detail: "等待第一次用眼计时", tone: "green" },
+      { title: "近 7 天趋势", detail: "有记录后会显示变化", tone: "blue" },
+      { title: "指标解释", detail: "说明估算方式和边界", tone: "warm" }
+    ]
+  },
+  mine: {
+    greeting: "我的",
+    question: "本机记录由你保管",
+    mood: "第一版不要求登录，也不做云同步",
+    mascot: "growth",
+    metrics: [
+      { label: "隐私边界", value: "本机", status: "优先", icon: "user", tone: "green" },
+      { label: "可选记录", value: "视力", status: "档案", icon: "eye", tone: "blue" }
+    ],
+    alert: {
+      title: "数据与隐私",
+      detail: "支持导出、导入和清除本机数据",
+      message: "你的记录默认保存在当前设备中。",
+      icon: "user",
+      actions: ["管理本机数据", "查看视力档案"]
+    },
+    sectionTitle: "我的工具",
+    list: [
+      { title: "视力档案", detail: "可选记录个人验光信息", tone: "green" },
+      { title: "精灵成长", detail: "恢复完成后的轻量反馈", tone: "blue" },
+      { title: "导入导出", detail: "备份或恢复本机记录", tone: "warm" }
+    ]
+  }
+};
+
+const iconPaths = {
+  home: ["M4 11.5 12 5l8 6.5", "M6.5 10.5V20h11v-9.5", "M10 20v-5h4v5"],
+  calendar: ["M7 4v3", "M17 4v3", "M5 8h14", "M6 6h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"],
+  leaf: ["M19 4C10 5 5 10 5 19", "M19 4c1 8-4 13-12 12", "M8 16c3-2 5-5 6-8"],
+  bars: ["M5 19V5", "M5 19h14", "M9 16v-5", "M13 16V8", "M17 16v-3"],
+  user: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", "M5 20a7 7 0 0 1 14 0"],
+  eye: [
+    "M4 12s2.8-4.4 8-4.4 8 4.4 8 4.4-2.8 4.4-8 4.4S4 12 4 12Z",
+    "M12 14.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4Z",
+    "M7.2 6.2 6 4.4",
+    "M12 5.3V3.4",
+    "M16.8 6.2 18 4.4",
+    "M17.5 15.8l1.4 1.4",
+    "M6.5 15.8l-1.4 1.4"
+  ],
+  bubble: [
+    "M5.2 12a6.8 6.8 0 0 1 11.4-5",
+    "M18.8 12a6.8 6.8 0 0 1-11.4 5",
+    "M15.4 6.8h2.1V4.7",
+    "M8.6 17.2H6.5v2.1",
+    "M8.8 12c1.4.1 2.5.8 3.2 2 .7-1.2 1.8-1.9 3.2-2",
+    "M12 14v2.2"
+  ],
+  warning: ["M12 4 21 20H3L12 4Z", "M12 9v5", "M12 17h.01"],
+  clock: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M12 7v5l3 2"],
+  spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"],
+  download: ["M12 4v10", "M8 10l4 4 4-4", "M5 20h14"],
+  upload: ["M12 20V10", "M8 14l4-4 4 4", "M5 4h14"],
+  trash: ["M5 7h14", "M9 7V5h6v2", "M8 10v9", "M16 10v9", "M6 7l1 13h10l1-13"]
+};
+
+const WEEKDAY_OPTIONS = [
+  { value: 1, label: "一" },
+  { value: 2, label: "二" },
+  { value: 3, label: "三" },
+  { value: 4, label: "四" },
+  { value: 5, label: "五" },
+  { value: 6, label: "六" },
+  { value: 0, label: "日" }
+];
+
+const SCENE_LABELS = Object.fromEntries(
+  PROTECTION_PLAN_TEMPLATES.map((template) => [template.sceneType, template.label])
+);
+
+function renderIcon(name, className = "icon") {
+  const paths = (iconPaths[name] || iconPaths.leaf)
+    .map((path) => `<path d="${path}" />`)
+    .join("");
+
+  return `
+    <svg class="${className}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      ${paths}
+    </svg>
+  `;
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function getActivePageId() {
+  const requestedPage = window.location.hash.replace("#", "");
+  return NAV_ITEMS.some((item) => item.id === requestedPage) ? requestedPage : "home";
+}
+
+function renderMetricCard(metric) {
+  const metricValue = String(metric.value)
+    .split("")
+    .map((character) => `<i>${character}</i>`)
+    .join("");
+
+  return `
+    <article class="metric-card metric-card--${metric.tone}">
+      <div class="metric-orb">${renderIcon(metric.icon, "metric-icon")}</div>
+      <span>${metric.label}</span>
+      <div class="metric-value" aria-label="${metric.value}">${metricValue}</div>
+      <small>${metric.status}</small>
+    </article>
+  `;
+}
+
+function renderAccent(text) {
+  return String(text).replace(/\d/g, (digit) => `<b>${digit}</b>`);
+}
+
+function renderMascotImage(state, className = "mascot-image") {
+  const src = MASCOT_IMAGES[state] || MASCOT_IMAGES.calm;
+
+  return `<img class="${className}" src="${src}" alt="" aria-hidden="true" loading="eager" />`;
+}
+
+function renderActionCard(alert) {
+  return `
+    <section class="alert-card" aria-label="${alert.title}">
+      <div class="alert-top">
+        <div class="alert-icon">${renderIcon(alert.icon, "alert-symbol")}</div>
+        <div>
+          <h2>${alert.title}${alert.accent ? `<em>${renderAccent(alert.accent)}</em>` : ""}</h2>
+          <p>${alert.detail}</p>
+        </div>
+      </div>
+      <p class="alert-message">${alert.message}</p>
+      <div class="action-row">
+        ${alert.actions
+          .map(
+            (action, index) => `
+              <button class="soft-action ${index === 0 ? "soft-action--primary" : ""}" type="button">
+                ${renderIcon(index === 0 ? "spark" : "bars", "button-icon")}
+                <span>${action}</span>
+              </button>
+            `
+          )
+          .join("")}
+      </div>
+    </section>
+  `;
+}
+
+function renderListItem(item) {
+  return `
+    <button class="relax-item relax-item--${item.tone}" type="button">
+      <span class="relax-badge">${renderIcon(item.tone === "blue" ? "bubble" : "leaf", "relax-icon")}</span>
+      <span class="relax-copy">
+        <strong>${item.title}</strong>
+        <span>${item.detail}</span>
+      </span>
+      <span class="relax-arrow" aria-hidden="true">→</span>
+    </button>
+  `;
+}
+
+let selectedPlanTemplateId = "learning";
+let editingPlanId = null;
+let protectionPlanNotice = "";
+let localDataNotice = "";
+
+function formatWeekdays(weekdays) {
+  const weekdaySet = new Set(weekdays);
+
+  if ([1, 2, 3, 4, 5].every((weekday) => weekdaySet.has(weekday)) && weekdaySet.size === 5) {
+    return "工作日";
+  }
+
+  if (WEEKDAY_OPTIONS.every((option) => weekdaySet.has(option.value))) {
+    return "每天";
+  }
+
+  return WEEKDAY_OPTIONS.filter((option) => weekdaySet.has(option.value))
+    .map((option) => option.label)
+    .join("、");
+}
+
+function renderTemplateButton(template) {
+  const isSelected = !editingPlanId && selectedPlanTemplateId === template.id;
+
+  return `
+    <button
+      class="plan-template ${isSelected ? "is-selected" : ""}"
+      type="button"
+      data-plan-template="${template.id}"
+      aria-pressed="${isSelected}"
+    >
+      <strong>${template.label}</strong>
+      <span>${template.startTime} - ${template.endTime}</span>
+    </button>
+  `;
+}
+
+function renderWeekdayOption(option, selectedWeekdays) {
+  const isChecked = selectedWeekdays.includes(option.value);
+
+  return `
+    <label class="weekday-choice">
+      <input type="checkbox" name="weekdays" value="${option.value}" ${isChecked ? "checked" : ""} />
+      <span>${option.label}</span>
+    </label>
+  `;
+}
+
+function renderPlanForm(plan) {
+  return `
+    <form class="plan-form" id="protection-plan-form">
+      <input type="hidden" name="id" value="${escapeHtml(plan.id)}" />
+
+      <label class="field-stack">
+        <span>计划名称</span>
+        <input name="name" type="text" value="${escapeHtml(plan.name)}" maxlength="24" required />
+      </label>
+
+      <div class="field-grid">
+        <label class="field-stack">
+          <span>用眼场景</span>
+          <select name="sceneType">
+            ${PROTECTION_PLAN_TEMPLATES.map(
+              (template) => `
+                <option value="${template.sceneType}" ${template.sceneType === plan.sceneType ? "selected" : ""}>
+                  ${template.label}
+                </option>
+              `
+            ).join("")}
+          </select>
+        </label>
+
+        <label class="field-stack">
+          <span>提醒间隔</span>
+          <select name="reminderIntervalMinutes">
+            ${REMINDER_INTERVAL_OPTIONS.map(
+              (minutes) => `
+                <option value="${minutes}" ${minutes === plan.reminderIntervalMinutes ? "selected" : ""}>
+                  ${minutes} 分钟
+                </option>
+              `
+            ).join("")}
+          </select>
+        </label>
+      </div>
+
+      <div class="field-grid">
+        <label class="field-stack">
+          <span>开始时间</span>
+          <input name="startTime" type="time" value="${plan.startTime}" required />
+        </label>
+
+        <label class="field-stack">
+          <span>结束时间</span>
+          <input name="endTime" type="time" value="${plan.endTime}" required />
+        </label>
+      </div>
+
+      <fieldset class="weekday-field">
+        <legend>适用星期</legend>
+        <div class="weekday-row">
+          ${WEEKDAY_OPTIONS.map((option) => renderWeekdayOption(option, plan.weekdays)).join("")}
+        </div>
+      </fieldset>
+
+      <label class="switch-row">
+        <input type="checkbox" name="enabled" ${plan.enabled ? "checked" : ""} />
+        <span>启用这条护眼计划</span>
+      </label>
+
+      <div class="plan-form-actions">
+        <button class="soft-action soft-action--primary" type="submit">
+          ${renderIcon("calendar", "button-icon")}
+          <span>${editingPlanId ? "保存修改" : "创建计划"}</span>
+        </button>
+        ${
+          editingPlanId
+            ? `
+              <button class="soft-action" type="button" data-plan-cancel-edit>
+                ${renderIcon("leaf", "button-icon")}
+                <span>取消编辑</span>
+              </button>
+            `
+            : ""
+        }
+      </div>
+    </form>
+  `;
+}
+
+function renderPlanCard(plan) {
+  return `
+    <article class="plan-card ${plan.enabled ? "" : "is-disabled"}">
+      <div class="plan-card-main">
+        <span class="plan-scene">${SCENE_LABELS[plan.sceneType] || "自定义"}</span>
+        <h3>${escapeHtml(plan.name)}</h3>
+        <p>${formatWeekdays(plan.weekdays)} · ${plan.startTime} - ${plan.endTime} · ${plan.reminderIntervalMinutes} 分钟</p>
+      </div>
+      <div class="plan-card-actions">
+        <button type="button" data-plan-edit="${plan.id}">编辑</button>
+        <button type="button" data-plan-toggle="${plan.id}">${plan.enabled ? "停用" : "启用"}</button>
+        <button class="danger-link" type="button" data-plan-delete="${plan.id}">删除</button>
+      </div>
+    </article>
+  `;
+}
+
+function renderActivePlanSummary(records) {
+  const context = getActiveProtectionPlanContext(records.protectionPlans);
+
+  if (context.activePlans.length === 0) {
+    return `
+      <div class="plan-context">
+        <strong>当前没有命中的护眼计划</strong>
+        <span>手动开始用眼计时时，后续可以再选择场景。</span>
+      </div>
+    `;
+  }
+
+  const overlapText =
+    context.activePlans.length > 1
+      ? `${context.activePlans.length} 条计划重叠，按最短间隔提醒`
+      : "当前只命中一条计划";
+
+  return `
+    <div class="plan-context is-active">
+      <strong>当前提醒间隔 ${context.activeReminderIntervalMinutes} 分钟</strong>
+      <span>${overlapText}</span>
+    </div>
+  `;
+}
+
+function renderProtectionPlanPanel() {
+  const records = loadLocalRecords();
+  const editingPlan = records.protectionPlans.find((plan) => plan.id === editingPlanId);
+  const plan = editingPlan || createProtectionPlanDraft(selectedPlanTemplateId);
+
+  if (editingPlanId && !editingPlan) {
+    editingPlanId = null;
+  }
+
+  return `
+    <section class="plan-manager" aria-label="护眼计划管理">
+      <div class="plan-manager-header">
+        <div>
+          <h2>护眼计划管理</h2>
+          <p>本机保存，不登录，不同步。重叠计划会合并为一套提醒。</p>
+        </div>
+        <span class="data-pill">${records.protectionPlans.filter((item) => item.enabled).length} 条启用</span>
+      </div>
+
+      ${renderActivePlanSummary(records)}
+
+      <div class="template-strip" aria-label="默认计划模板">
+        ${PROTECTION_PLAN_TEMPLATES.map(renderTemplateButton).join("")}
+      </div>
+
+      ${renderPlanForm(plan)}
+
+      ${protectionPlanNotice ? `<p class="data-notice" role="status">${protectionPlanNotice}</p>` : ""}
+
+      <div class="plan-list" aria-label="已创建的护眼计划">
+        ${
+          records.protectionPlans.length
+            ? records.protectionPlans.map(renderPlanCard).join("")
+            : `<p class="empty-note">还没有护眼计划。可以先从学习、阅读、刷手机、看视频或自定义开始。</p>`
+        }
+      </div>
+    </section>
+  `;
+}
+
+function bindProtectionPlanActions() {
+  const form = document.querySelector("#protection-plan-form");
+
+  document.querySelectorAll("[data-plan-template]").forEach((button) => {
+    button.addEventListener("click", () => {
+      selectedPlanTemplateId = button.dataset.planTemplate;
+      editingPlanId = null;
+      protectionPlanNotice = "";
+      renderApp();
+    });
+  });
+
+  document.querySelectorAll("[data-plan-edit]").forEach((button) => {
+    button.addEventListener("click", () => {
+      editingPlanId = button.dataset.planEdit;
+      protectionPlanNotice = "";
+      renderApp();
+    });
+  });
+
+  document.querySelectorAll("[data-plan-toggle]").forEach((button) => {
+    button.addEventListener("click", () => {
+      toggleProtectionPlan(button.dataset.planToggle);
+      protectionPlanNotice = "计划启用状态已更新。";
+      renderApp();
+    });
+  });
+
+  document.querySelectorAll("[data-plan-delete]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const confirmed = window.confirm("删除后这条护眼计划会从本机记录中移除。确定删除吗？");
+
+      if (!confirmed) {
+        return;
+      }
+
+      deleteProtectionPlan(button.dataset.planDelete);
+      if (editingPlanId === button.dataset.planDelete) {
+        editingPlanId = null;
+      }
+      protectionPlanNotice = "护眼计划已删除。";
+      renderApp();
+    });
+  });
+
+  document.querySelector("[data-plan-cancel-edit]")?.addEventListener("click", () => {
+    editingPlanId = null;
+    protectionPlanNotice = "";
+    renderApp();
+  });
+
+  form?.addEventListener("submit", (event) => {
+    event.preventDefault();
+
+    const formData = new FormData(form);
+    const weekdays = formData.getAll("weekdays").map(Number);
+
+    if (weekdays.length === 0) {
+      protectionPlanNotice = "请至少选择一个适用星期。";
+      renderApp();
+      return;
+    }
+
+    saveProtectionPlan({
+      id: editingPlanId || "",
+      name: formData.get("name"),
+      sceneType: formData.get("sceneType"),
+      weekdays,
+      startTime: formData.get("startTime"),
+      endTime: formData.get("endTime"),
+      reminderIntervalMinutes: formData.get("reminderIntervalMinutes"),
+      enabled: formData.get("enabled") === "on"
+    });
+
+    editingPlanId = null;
+    protectionPlanNotice = "护眼计划已保存到本机。";
+    renderApp();
+  });
+}
+
+function renderLocalDataPanel() {
+  const records = loadLocalRecords();
+  const summary = formatLocalDataSummary(records);
+
+  return `
+    <section class="data-control-card" aria-label="本机数据管理">
+      <div class="data-control-header">
+        <div>
+          <h2>本机数据管理</h2>
+          <p>记录默认只保存在当前设备，不需要登录，也不会云同步。</p>
+        </div>
+        <span class="data-pill">本机优先</span>
+      </div>
+
+      <div class="data-summary-grid" aria-label="本机记录概览">
+        <span><strong>${summary.protectionPlans}</strong>护眼计划</span>
+        <span><strong>${summary.eyeUseSessions}</strong>用眼计时</span>
+        <span><strong>${summary.recoverySessions}</strong>恢复记录</span>
+        <span><strong>${summary.dailySummaries}</strong>每日汇总</span>
+        <span><strong>${summary.mascotLevel}</strong>精灵等级</span>
+        <span><strong>${summary.hasVisionProfile ? "已" : "未"}</strong>视力档案</span>
+      </div>
+
+      <div class="data-actions">
+        <button class="data-action" type="button" data-local-action="export">
+          ${renderIcon("download", "button-icon")}
+          <span>导出备份</span>
+        </button>
+        <button class="data-action" type="button" data-local-action="import">
+          ${renderIcon("upload", "button-icon")}
+          <span>导入备份</span>
+        </button>
+        <button class="data-action data-action--danger" type="button" data-local-action="clear">
+          ${renderIcon("trash", "button-icon")}
+          <span>清除本机数据</span>
+        </button>
+        <input class="visually-hidden" id="backup-file-input" type="file" accept="application/json,.json" />
+      </div>
+
+      ${localDataNotice ? `<p class="data-notice" role="status">${localDataNotice}</p>` : ""}
+    </section>
+  `;
+}
+
+function downloadTextFile(fileName, content) {
+  const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function bindLocalDataActions() {
+  const exportButton = document.querySelector('[data-local-action="export"]');
+  const importButton = document.querySelector('[data-local-action="import"]');
+  const clearButton = document.querySelector('[data-local-action="clear"]');
+  const fileInput = document.querySelector("#backup-file-input");
+
+  if (!exportButton || !importButton || !clearButton || !fileInput) {
+    return;
+  }
+
+  exportButton.addEventListener("click", () => {
+    const dateText = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`tongxin-guardian-local-records-${dateText}.json`, exportLocalRecords());
+    localDataNotice = "已生成本机数据备份文件。";
+    renderApp();
+  });
+
+  importButton.addEventListener("click", () => {
+    fileInput.click();
+  });
+
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files && fileInput.files[0];
+
+    if (!file) {
+      return;
+    }
+
+    try {
+      importLocalRecords(await file.text());
+      localDataNotice = "导入完成，本机记录已恢复。";
+    } catch {
+      localDataNotice = "导入失败，请选择由瞳心守护导出的 JSON 备份。";
+    }
+
+    fileInput.value = "";
+    renderApp();
+  });
+
+  clearButton.addEventListener("click", () => {
+    const confirmed = window.confirm("清除后会回到初始本机状态，已导出的备份仍可再导入。确定清除吗？");
+
+    if (!confirmed) {
+      return;
+    }
+
+    clearLocalRecords();
+    localDataNotice = "本机数据已清除，应用已回到初始状态。";
+    renderApp();
+  });
+}
+
+function renderPage(pageId) {
+  const page = PAGES[pageId];
+  const pageElement = document.querySelector("#page");
+  pageElement.className = `page page--${pageId}`;
+  pageElement.innerHTML = `
+    <header class="top-bar">
+      <div>
+        <p>${page.greeting}</p>
+        <h1 id="page-title">${page.question}</h1>
+      </div>
+      <button class="profile-button" type="button" aria-label="我的状态">
+        ${renderMascotImage("growth", "profile-mascot")}
+      </button>
+    </header>
+
+    <section class="mascot-stage" aria-labelledby="page-title">
+      <div class="mascot-frame mascot-frame--${page.mascot}" aria-hidden="true">
+        ${renderMascotImage(page.mascot)}
+      </div>
+      <p>${page.mood}</p>
+    </section>
+
+    <section class="metric-grid" aria-label="当前状态概览">
+      ${page.metrics.map(renderMetricCard).join("")}
+    </section>
+
+    ${renderActionCard(page.alert)}
+
+    <section class="quick-section" aria-label="${page.sectionTitle}">
+      <h2>${page.sectionTitle}</h2>
+      <div class="relax-list">
+        ${page.list.map(renderListItem).join("")}
+      </div>
+    </section>
+
+    ${pageId === "plans" ? renderProtectionPlanPanel() : ""}
+    ${pageId === "mine" ? renderLocalDataPanel() : ""}
+  `;
+
+  if (pageId === "plans") {
+    bindProtectionPlanActions();
+  }
+
+  if (pageId === "mine") {
+    bindLocalDataActions();
+  }
+}
+
+function renderNavigation(activePageId) {
+  const nav = document.querySelector("#bottom-nav");
+  nav.innerHTML = NAV_ITEMS.map(
+    (item) => `
+      <button
+        class="nav-item ${item.id === activePageId ? "is-active" : ""}"
+        type="button"
+        data-page="${item.id}"
+        aria-current="${item.id === activePageId ? "page" : "false"}"
+        aria-label="${item.label}"
+      >
+        ${renderIcon(item.icon, "nav-icon")}
+        <span>${item.label}</span>
+      </button>
+    `
+  ).join("");
+
+  nav.querySelectorAll(".nav-item").forEach((button) => {
+    button.addEventListener("click", () => {
+      const targetPage = button.dataset.page;
+      if (targetPage && targetPage !== getActivePageId()) {
+        window.location.hash = targetPage;
+      }
+    });
+  });
+}
+
+function renderApp() {
+  const activePageId = getActivePageId();
+  renderPage(activePageId);
+  renderNavigation(activePageId);
+}
+
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  window.addEventListener("hashchange", renderApp);
+  renderApp();
+}

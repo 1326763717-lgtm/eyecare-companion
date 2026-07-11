@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">瞳心守护图标</title>
+  <desc id="desc">柔和绿色叶片和蓝色圆形组成的护眼提醒图标</desc>
+  <rect width="128" height="128" rx="30" fill="#EAF8F0"/>
+  <circle cx="64" cy="64" r="42" fill="#DDF4F5"/>
+  <path d="M35 70C39 44 62 31 91 36C88 62 66 84 35 70Z" fill="#79CFA0"/>
+  <path d="M46 68C58 61 70 53 84 42" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="66" cy="72" r="13" fill="#FFFFFF"/>
+  <circle cx="66" cy="72" r="6" fill="#1F2A37"/>
+</svg>

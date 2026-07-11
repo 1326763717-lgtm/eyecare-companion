@@ -1,0 +1,20 @@
+{
+  "name": "瞳心守护 EyeCare Companion",
+  "short_name": "瞳心守护",
+  "description": "本机优先的 PWA 护眼提醒工具，帮助建立连续用眼后的短恢复习惯。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F6FBF8",
+  "theme_color": "#79CFA0",
+  "orientation": "portrait",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
