@@ -3,13 +3,17 @@ import {
   createProtectionPlanDraft,
   DEFAULT_REMINDER_INTERVAL_MINUTES,
   deleteProtectionPlan,
+  endEyeUseSession,
   exportLocalRecords,
   formatLocalDataSummary,
   getActiveProtectionPlanContext,
+  getEyeUseSessionTiming,
   importLocalRecords,
   loadLocalRecords,
   PROTECTION_PLAN_TEMPLATES,
   REMINDER_INTERVAL_OPTIONS,
+  pauseEyeUseSession,
+  resumeEyeUseSession,
   saveProtectionPlan,
   startEyeUseSession,
   toggleProtectionPlan
@@ -215,7 +219,9 @@ function escapeHtml(value) {
 
 function getActivePageId() {
   const requestedPage = window.location.hash.replace("#", "");
-  return NAV_ITEMS.some((item) => item.id === requestedPage) ? requestedPage : "home";
+  return requestedPage === "focus" || NAV_ITEMS.some((item) => item.id === requestedPage)
+    ? requestedPage
+    : "home";
 }
 
 function renderMetricCard(metric) {
@@ -290,6 +296,7 @@ let protectionPlanNotice = "";
 let localDataNotice = "";
 let eyeUseTimingNotice = "";
 let homeStateRefreshTimer = null;
+let focusRefreshTimer = null;
 let selectedManualEyeUseScene = null;
 
 function formatWeekdays(weekdays) {
@@ -503,11 +510,10 @@ function renderEyeUseTimingPanel() {
         <span class="eye-use-status">用眼计时进行中</span>
         <h2>${sceneLabel}</h2>
         <p>${startedAt} 开始 · ${activeSession.activeReminderIntervalMinutes} 分钟恢复间隔</p>
-        <div class="eye-use-primary is-static" role="status">
+        <button class="eye-use-primary" type="button" data-open-focus>
           ${renderIcon("clock", "button-icon")}
-          <span>正在记录本次连续用眼</span>
-        </div>
-        <small>暂停、结束和专注页将在后续功能中提供。</small>
+          <span>返回低干扰专注页</span>
+        </button>
       </section>
     `;
   }
@@ -564,6 +570,10 @@ function renderEyeUseTimingPanel() {
 }
 
 function bindEyeUseTimingActions() {
+  document.querySelector("[data-open-focus]")?.addEventListener("click", () => {
+    window.location.hash = "focus";
+  });
+
   document.querySelectorAll('input[name="eye-use-scene"]').forEach((input) => {
     input.addEventListener("change", () => {
       selectedManualEyeUseScene = input.value;
@@ -585,16 +595,86 @@ function bindEyeUseTimingActions() {
       sceneType: context.sceneType,
       activeReminderIntervalMinutes: context.activeReminderIntervalMinutes
     });
-    eyeUseTimingNotice = "本次用眼计时已保存到本机。";
-    renderApp();
+    window.location.hash = "focus";
   });
 
   document.querySelector('[data-start-eye-use="manual"]')?.addEventListener("click", () => {
     startEyeUseSession({ sceneType: selectedManualEyeUseScene });
     selectedManualEyeUseScene = null;
-    eyeUseTimingNotice = "本次用眼计时已保存到本机。";
+    window.location.hash = "focus";
+  });
+}
+
+function formatElapsedTime(totalSeconds) {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
+}
+
+function renderFocusPage() {
+  const pageElement = document.querySelector("#page");
+  const activeSession = getActiveEyeUseSession(loadLocalRecords());
+
+  if (!activeSession) {
+    window.location.hash = "home";
+    return;
+  }
+
+  const timing = getEyeUseSessionTiming(activeSession);
+  const minutesUntilRecovery = Math.ceil(timing.secondsUntilRecovery / 60);
+
+  pageElement.className = "page page--focus";
+  pageElement.innerHTML = `
+    <section class="focus-content" aria-labelledby="focus-title">
+      <div class="focus-status">
+        <span class="focus-status-dot" aria-hidden="true"></span>
+        <span>${timing.isPaused ? "用眼计时已暂停" : "正在用眼"}</span>
+      </div>
+      <div class="focus-timing">
+        <h1 id="focus-title" data-focus-elapsed aria-label="已持续 ${formatElapsedTime(timing.elapsedSeconds)}">${formatElapsedTime(timing.elapsedSeconds)}</h1>
+        <span>已持续时间</span>
+      </div>
+      <p class="focus-next" data-focus-next>下次恢复大约 ${minutesUntilRecovery} 分钟后</p>
+      <div class="focus-actions">
+        <button class="focus-button focus-button--secondary" type="button" data-focus-pause>
+          ${timing.isPaused ? "继续" : "暂停"}
+        </button>
+        <button class="focus-button" type="button" data-focus-end>结束</button>
+      </div>
+    </section>
+  `;
+
+  document.querySelector("[data-focus-pause]")?.addEventListener("click", () => {
+    if (timing.isPaused) {
+      resumeEyeUseSession(activeSession.id);
+    } else {
+      pauseEyeUseSession(activeSession.id);
+    }
     renderApp();
   });
+
+  document.querySelector("[data-focus-end]")?.addEventListener("click", () => {
+    endEyeUseSession(activeSession.id);
+    window.location.hash = "home";
+  });
+}
+
+function refreshFocusTiming() {
+  const activeSession = getActiveEyeUseSession(loadLocalRecords());
+  const elapsedElement = document.querySelector("[data-focus-elapsed]");
+  const nextElement = document.querySelector("[data-focus-next]");
+
+  if (!activeSession || !elapsedElement || !nextElement) {
+    renderApp();
+    return;
+  }
+
+  const timing = getEyeUseSessionTiming(activeSession);
+  const elapsedText = formatElapsedTime(timing.elapsedSeconds);
+  elapsedElement.textContent = elapsedText;
+  elapsedElement.setAttribute("aria-label", `已持续 ${elapsedText}`);
+  nextElement.textContent = `下次恢复大约 ${Math.ceil(timing.secondsUntilRecovery / 60)} 分钟后`;
 }
 
 function renderProtectionPlanPanel() {
@@ -880,6 +960,11 @@ function renderPage(pageId) {
 
 function renderNavigation(activePageId) {
   const nav = document.querySelector("#bottom-nav");
+  nav.hidden = activePageId === "focus";
+  if (activePageId === "focus") {
+    nav.innerHTML = "";
+    return;
+  }
   nav.innerHTML = NAV_ITEMS.map(
     (item) => `
       <button
@@ -912,8 +997,16 @@ function renderApp() {
     window.clearTimeout(homeStateRefreshTimer);
     homeStateRefreshTimer = null;
   }
+  if (focusRefreshTimer) {
+    window.clearInterval(focusRefreshTimer);
+    focusRefreshTimer = null;
+  }
 
-  renderPage(activePageId);
+  if (activePageId === "focus") {
+    renderFocusPage();
+  } else {
+    renderPage(activePageId);
+  }
   renderNavigation(activePageId);
 
   if (activePageId === "home") {
@@ -922,9 +1015,17 @@ function renderApp() {
       60_000 - (now.getSeconds() * 1_000 + now.getMilliseconds()) + 50;
     homeStateRefreshTimer = window.setTimeout(renderApp, millisecondsUntilNextMinute);
   }
+  if (activePageId === "focus") {
+    focusRefreshTimer = window.setInterval(refreshFocusTiming, 1_000);
+  }
 }
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   window.addEventListener("hashchange", renderApp);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && getActivePageId() === "focus") {
+      renderApp();
+    }
+  });
   renderApp();
 }

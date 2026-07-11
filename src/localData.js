@@ -225,6 +225,8 @@ export function startEyeUseSession(input = {}, storage = getBrowserStorage(), no
     startTime: now,
     endTime: null,
     durationMinutes: null,
+    pausedAt: null,
+    accumulatedPausedMilliseconds: 0,
     activeReminderIntervalMinutes: normalizeReminderInterval(input.activeReminderIntervalMinutes),
     completedRecoveryCount: 0,
     createdAt: now
@@ -234,6 +236,90 @@ export function startEyeUseSession(input = {}, storage = getBrowserStorage(), no
     { ...records, eyeUseSessions: [...records.eyeUseSessions, eyeUseSession] },
     storage
   );
+}
+
+export function getEyeUseSessionTiming(session, now = getNowIso()) {
+  const startMilliseconds = Date.parse(session?.startTime);
+  const currentMilliseconds = Date.parse(session?.pausedAt || session?.endTime || now);
+  const pausedMilliseconds = Math.max(0, Number(session?.accumulatedPausedMilliseconds) || 0);
+  const elapsedMilliseconds = Math.max(0, currentMilliseconds - startMilliseconds - pausedMilliseconds);
+  const elapsedSeconds = Number.isFinite(elapsedMilliseconds) ? Math.floor(elapsedMilliseconds / 1000) : 0;
+  const reminderSeconds = normalizeReminderInterval(session?.activeReminderIntervalMinutes) * 60;
+
+  return {
+    elapsedSeconds,
+    secondsUntilRecovery: Math.max(0, reminderSeconds - elapsedSeconds),
+    isPaused: Boolean(session?.pausedAt)
+  };
+}
+
+function updateEyeUseSession(sessionId, updater, storage, now) {
+  const records = loadLocalRecords(storage);
+  let changed = false;
+  const eyeUseSessions = records.eyeUseSessions.map((session) => {
+    if (session.id !== sessionId || session.endTime !== null) {
+      return session;
+    }
+
+    changed = true;
+    return updater(session);
+  });
+
+  return changed ? saveLocalRecords({ ...records, eyeUseSessions }, storage, now) : records;
+}
+
+export function pauseEyeUseSession(sessionId, storage = getBrowserStorage(), now = getNowIso()) {
+  return updateEyeUseSession(
+    sessionId,
+    (session) => (session.pausedAt ? session : { ...session, pausedAt: now }),
+    storage,
+    now
+  );
+}
+
+export function resumeEyeUseSession(sessionId, storage = getBrowserStorage(), now = getNowIso()) {
+  return updateEyeUseSession(
+    sessionId,
+    (session) => {
+      if (!session.pausedAt) {
+        return session;
+      }
+
+      return resumeEyeUseSessionSnapshot(session, now);
+    },
+    storage,
+    now
+  );
+}
+
+export function endEyeUseSession(sessionId, storage = getBrowserStorage(), now = getNowIso()) {
+  return updateEyeUseSession(
+    sessionId,
+    (session) => {
+      const sessionAtEnd = session.pausedAt
+        ? resumeEyeUseSessionSnapshot(session, now)
+        : session;
+      const timing = getEyeUseSessionTiming(sessionAtEnd, now);
+
+      return {
+        ...sessionAtEnd,
+        endTime: now,
+        durationMinutes: Math.floor(timing.elapsedSeconds / 60)
+      };
+    },
+    storage,
+    now
+  );
+}
+
+function resumeEyeUseSessionSnapshot(session, now) {
+  const pauseDuration = Math.max(0, Date.parse(now) - Date.parse(session.pausedAt));
+  return {
+    ...session,
+    pausedAt: null,
+    accumulatedPausedMilliseconds:
+      (Number(session.accumulatedPausedMilliseconds) || 0) + (Number.isFinite(pauseDuration) ? pauseDuration : 0)
+  };
 }
 
 export function createInitialLocalRecords(now = getNowIso()) {

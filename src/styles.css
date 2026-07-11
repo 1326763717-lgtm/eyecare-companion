@@ -67,6 +67,109 @@ button {
   padding: calc(60px + env(safe-area-inset-top)) 17px calc(104px + env(safe-area-inset-bottom));
 }
 
+.app-shell:has(.page--focus) {
+  background:
+    radial-gradient(110% 62% at 8% 4%, rgba(121, 207, 160, 0.48), transparent 68%),
+    radial-gradient(100% 68% at 100% 52%, rgba(141, 204, 240, 0.48), transparent 72%),
+    radial-gradient(90% 54% at 20% 100%, rgba(221, 244, 245, 0.86), transparent 72%),
+    linear-gradient(160deg, #eefaf4 0%, #e7f7f6 48%, #eef7fc 100%);
+}
+
+.page--focus {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: calc(36px + env(safe-area-inset-top)) 24px calc(36px + env(safe-area-inset-bottom));
+}
+
+.page--focus > * {
+  animation: none !important;
+}
+
+.focus-content {
+  display: grid;
+  width: 100%;
+  min-height: min(620px, calc(100vh - 72px));
+  align-content: space-between;
+  justify-items: center;
+  padding: 30px 0 8px;
+  text-align: center;
+}
+
+.focus-status {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 14px;
+  color: #4f7163;
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.42);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.focus-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #63bd8a;
+}
+
+.focus-timing span,
+.focus-next {
+  margin: 0;
+  color: #60766d;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.focus-timing h1 {
+  margin: 14px 0 8px;
+  color: #233730;
+  font-family: inherit;
+  font-size: clamp(48px, 16vw, 64px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-next {
+  padding: 12px 18px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.focus-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 12px;
+}
+
+.focus-button {
+  min-height: 52px;
+  color: #ffffff;
+  border: 0;
+  border-radius: 20px;
+  background: rgba(66, 146, 112, 0.86);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.focus-button--secondary {
+  color: #45665a;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.56);
+}
+
+.focus-button:focus-visible {
+  outline: 3px solid rgba(124, 188, 235, 0.58);
+  outline-offset: 3px;
+}
+
 .top-bar {
   display: flex;
   min-height: 55px;
@@ -1229,6 +1332,10 @@ button {
   box-shadow: 0 -10px 28px rgba(92, 132, 122, 0.08);
   backdrop-filter: blur(18px);
   isolation: isolate;
+}
+
+.bottom-nav[hidden] {
+  display: none;
 }
 
 .nav-item {
