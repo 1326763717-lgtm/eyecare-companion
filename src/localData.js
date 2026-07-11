@@ -253,6 +253,64 @@ export function getEyeUseSessionTiming(session, now = getNowIso()) {
   };
 }
 
+export function getRecoveryReminderState(session, reminderEvents = [], now = getNowIso()) {
+  const timing = getEyeUseSessionTiming(session, now);
+  const reminderSeconds = normalizeReminderInterval(session?.activeReminderIntervalMinutes) * 60;
+  const cadenceStartMilliseconds = Date.parse(session?.recoveryCadenceStartedAt || session?.startTime);
+  const currentMilliseconds = Date.parse(session?.pausedAt || session?.endTime || now);
+  const cadenceElapsedSeconds = Math.max(0, Math.floor((currentMilliseconds - cadenceStartMilliseconds) / 1000));
+  const reminderNumber = Math.floor(cadenceElapsedSeconds / reminderSeconds);
+  const wasShown = asArray(reminderEvents).some(
+    (event) =>
+      event.type === "reminder_shown" &&
+      event.eyeUseSessionId === session?.id &&
+      event.reminderNumber === reminderNumber &&
+      Date.parse(event.createdAt) >= cadenceStartMilliseconds
+  );
+
+  return {
+    reminderNumber,
+    shouldShow:
+      Boolean(session?.id) &&
+      session.endTime === null &&
+      !timing.isPaused &&
+      reminderNumber > 0 &&
+      !wasShown
+  };
+}
+
+export function recordRecoveryReminderShown(
+  eyeUseSessionId,
+  reminderNumber,
+  storage = getBrowserStorage(),
+  now = getNowIso()
+) {
+  const records = loadLocalRecords(storage);
+  const alreadyRecorded = records.reminderEvents.some(
+    (event) =>
+      event.type === "reminder_shown" &&
+      event.eyeUseSessionId === eyeUseSessionId &&
+      event.reminderNumber === reminderNumber
+  );
+
+  if (alreadyRecorded) {
+    return records;
+  }
+
+  const reminderEvent = {
+    id: createId("reminder"),
+    type: "reminder_shown",
+    eyeUseSessionId,
+    reminderNumber,
+    createdAt: now
+  };
+
+  return saveLocalRecords(
+    { ...records, reminderEvents: [...records.reminderEvents, reminderEvent] },
+    storage
+  );
+}
+
 function updateEyeUseSession(sessionId, updater, storage, now) {
   const records = loadLocalRecords(storage);
   let changed = false;
@@ -329,6 +387,7 @@ export function createInitialLocalRecords(now = getNowIso()) {
     protectionPlans: [],
     eyeUseSessions: [],
     recoverySessions: [],
+    reminderEvents: [],
     dailySummaries: [],
     mascotState: {
       level: 1,
@@ -363,6 +422,7 @@ export function normalizeLocalRecords(value, now = getNowIso()) {
     protectionPlans: asArray(source.protectionPlans).map((plan) => normalizeProtectionPlan(plan, now)),
     eyeUseSessions: asArray(source.eyeUseSessions),
     recoverySessions: asArray(source.recoverySessions),
+    reminderEvents: asArray(source.reminderEvents),
     dailySummaries: asArray(source.dailySummaries),
     mascotState: {
       ...initial.mascotState,

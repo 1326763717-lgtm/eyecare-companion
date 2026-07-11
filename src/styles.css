@@ -1338,6 +1338,245 @@ button {
   display: none;
 }
 
+.recovery-reminder {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  overflow-y: auto;
+  padding: 24px 20px calc(24px + env(safe-area-inset-bottom));
+  background:
+    radial-gradient(80% 45% at 12% 6%, rgba(121, 207, 160, 0.18), transparent 72%),
+    radial-gradient(78% 52% at 92% 96%, rgba(141, 204, 240, 0.22), transparent 76%),
+    rgba(30, 55, 58, 0.32);
+  backdrop-filter: blur(14px) saturate(112%);
+}
+
+.recovery-reminder-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  min-width: 0;
+  max-width: 353px;
+  padding: 30px 24px 18px;
+  text-align: center;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 30px;
+  background:
+    linear-gradient(150deg, rgba(255, 255, 255, 0.92), rgba(238, 251, 246, 0.78)),
+    rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 24px 70px rgba(36, 84, 72, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(121, 207, 160, 0.12);
+  backdrop-filter: blur(26px) saturate(128%);
+}
+
+.recovery-reminder-card::before {
+  position: absolute;
+  z-index: -1;
+  top: -110px;
+  right: -80px;
+  width: 230px;
+  height: 230px;
+  border-radius: 50%;
+  background: rgba(141, 204, 240, 0.17);
+  content: "";
+}
+
+.recovery-reminder-card::after {
+  position: absolute;
+  z-index: -1;
+  bottom: -100px;
+  left: -90px;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  background: rgba(121, 207, 160, 0.18);
+  content: "";
+}
+
+.recovery-reminder-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 16px;
+  place-items: center;
+  color: #48a977;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  background: linear-gradient(145deg, rgba(234, 248, 240, 0.92), rgba(221, 244, 245, 0.74));
+  box-shadow:
+    0 10px 24px rgba(77, 157, 113, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.recovery-reminder-symbol {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.recovery-reminder-kicker {
+  margin: 0 0 9px;
+  color: #58a87b;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.recovery-reminder-card h2 {
+  min-width: 0;
+  margin: 0;
+  color: #1f2a37;
+  font-size: clamp(21px, 6.2vw, 25px);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.38;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+.recovery-reminder-duration {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.08em;
+  white-space: nowrap;
+}
+
+.recovery-reminder-duration b {
+  font-family: Arial, sans-serif;
+  font-size: 0.94em;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.recovery-reminder-duration span {
+  font: inherit;
+}
+
+.recovery-reminder-card > p:not(.recovery-reminder-kicker) {
+  max-width: 19em;
+  margin: 12px auto 24px;
+  color: #6b7785;
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: break-word;
+}
+
+.recovery-reminder-primary,
+.recovery-reminder-later {
+  width: 100%;
+  min-width: 0;
+  min-height: 52px;
+  border: 0;
+  border-radius: 18px;
+  font: inherit;
+  font-weight: 800;
+}
+
+.recovery-reminder-primary {
+  position: relative;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 11px 7px 8px;
+  overflow: hidden;
+  color: #17462f;
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0.08)),
+    linear-gradient(115deg, rgba(121, 207, 160, 0.82), rgba(111, 198, 177, 0.72));
+  box-shadow:
+    0 14px 30px rgba(80, 168, 125, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(16px) saturate(120%);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.recovery-reminder-button-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.64);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.recovery-reminder-button-symbol {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.recovery-reminder-button-label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.22em;
+  font-size: 14px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.recovery-reminder-button-arrow {
+  font-size: 19px;
+  font-weight: 500;
+  opacity: 0.68;
+}
+
+.recovery-reminder-primary:active {
+  transform: translateY(1px) scale(0.99);
+  box-shadow:
+    0 8px 18px rgba(80, 168, 125, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62);
+}
+
+.recovery-reminder-later {
+  width: auto;
+  min-height: 44px;
+  margin: 9px auto 0;
+  padding: 0 20px;
+  color: #64766f;
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(12px);
+  white-space: nowrap;
+}
+
+@media (max-width: 350px) {
+  .recovery-reminder {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .recovery-reminder-card {
+    padding-right: 18px;
+    padding-left: 18px;
+  }
+
+  .recovery-reminder-button-label {
+    font-size: 13px;
+  }
+}
+
 .nav-item {
   display: flex;
   min-width: 0;
@@ -1375,7 +1614,7 @@ button {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .page > * {
+  .page > *:not(.recovery-reminder) {
     animation: page-rise 260ms ease both;
   }
 
@@ -1405,6 +1644,8 @@ button {
 }
 
 .profile-button:focus-visible,
+.recovery-reminder-primary:focus-visible,
+.recovery-reminder-later:focus-visible,
 .eye-use-primary:focus-visible,
 .scene-choices input:focus-visible + span,
 .soft-action:focus-visible,

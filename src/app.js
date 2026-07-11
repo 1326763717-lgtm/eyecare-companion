@@ -8,12 +8,14 @@ import {
   formatLocalDataSummary,
   getActiveProtectionPlanContext,
   getEyeUseSessionTiming,
+  getRecoveryReminderState,
   importLocalRecords,
   loadLocalRecords,
   PROTECTION_PLAN_TEMPLATES,
   REMINDER_INTERVAL_OPTIONS,
   pauseEyeUseSession,
   resumeEyeUseSession,
+  recordRecoveryReminderShown,
   saveProtectionPlan,
   startEyeUseSession,
   toggleProtectionPlan
@@ -298,6 +300,7 @@ let eyeUseTimingNotice = "";
 let homeStateRefreshTimer = null;
 let focusRefreshTimer = null;
 let selectedManualEyeUseScene = null;
+let activeRecoveryReminder = null;
 
 function formatWeekdays(weekdays) {
   const weekdaySet = new Set(weekdays);
@@ -614,7 +617,8 @@ function formatElapsedTime(totalSeconds) {
 
 function renderFocusPage() {
   const pageElement = document.querySelector("#page");
-  const activeSession = getActiveEyeUseSession(loadLocalRecords());
+  const records = loadLocalRecords();
+  const activeSession = getActiveEyeUseSession(records);
 
   if (!activeSession) {
     window.location.hash = "home";
@@ -623,6 +627,15 @@ function renderFocusPage() {
 
   const timing = getEyeUseSessionTiming(activeSession);
   const minutesUntilRecovery = Math.ceil(timing.secondsUntilRecovery / 60);
+  const reminderState = getRecoveryReminderState(activeSession, records.reminderEvents);
+
+  if (reminderState.shouldShow) {
+    activeRecoveryReminder = {
+      eyeUseSessionId: activeSession.id,
+      reminderNumber: reminderState.reminderNumber
+    };
+    recordRecoveryReminderShown(activeSession.id, reminderState.reminderNumber);
+  }
 
   pageElement.className = "page page--focus";
   pageElement.innerHTML = `
@@ -643,6 +656,32 @@ function renderFocusPage() {
         <button class="focus-button" type="button" data-focus-end>结束</button>
       </div>
     </section>
+    ${
+      activeRecoveryReminder?.eyeUseSessionId === activeSession.id
+        ? `
+          <section class="recovery-reminder" role="dialog" aria-modal="true" aria-labelledby="recovery-reminder-title">
+            <div class="recovery-reminder-card">
+              <span class="recovery-reminder-icon">${renderIcon("leaf", "recovery-reminder-symbol")}</span>
+              <p class="recovery-reminder-kicker">到短恢复时间了</p>
+              <h2 id="recovery-reminder-title">
+                该让眼睛离开屏幕 <span class="recovery-reminder-duration"><b>30</b><span>秒</span></span>了
+              </h2>
+              <p>你已经连续近距离用眼一段时间。我们做一次很短的离屏恢复吧。</p>
+              <button class="recovery-reminder-primary" type="button" data-start-recovery>
+                <span class="recovery-reminder-button-icon">${renderIcon("spark", "recovery-reminder-button-symbol")}</span>
+                <span class="recovery-reminder-button-label">
+                  <span>开始</span><span class="recovery-reminder-duration"><b>30</b><span>秒</span></span><span>离屏恢复</span>
+                </span>
+                <span class="recovery-reminder-button-arrow" aria-hidden="true">→</span>
+              </button>
+              <button class="recovery-reminder-later" type="button" data-dismiss-recovery>
+                <span>稍后再说</span>
+              </button>
+            </div>
+          </section>
+        `
+        : ""
+    }
   `;
 
   document.querySelector("[data-focus-pause]")?.addEventListener("click", () => {
@@ -658,6 +697,16 @@ function renderFocusPage() {
     endEyeUseSession(activeSession.id);
     window.location.hash = "home";
   });
+
+  document.querySelector("[data-start-recovery]")?.addEventListener("click", () => {
+    activeRecoveryReminder = null;
+    window.location.hash = "recovery";
+  });
+
+  document.querySelector("[data-dismiss-recovery]")?.addEventListener("click", () => {
+    activeRecoveryReminder = null;
+    renderApp();
+  });
 }
 
 function refreshFocusTiming() {
@@ -671,6 +720,19 @@ function refreshFocusTiming() {
   }
 
   const timing = getEyeUseSessionTiming(activeSession);
+  const records = loadLocalRecords();
+  const reminderState = getRecoveryReminderState(activeSession, records.reminderEvents);
+
+  if (reminderState.shouldShow) {
+    activeRecoveryReminder = {
+      eyeUseSessionId: activeSession.id,
+      reminderNumber: reminderState.reminderNumber
+    };
+    recordRecoveryReminderShown(activeSession.id, reminderState.reminderNumber);
+    renderApp();
+    return;
+  }
+
   const elapsedText = formatElapsedTime(timing.elapsedSeconds);
   elapsedElement.textContent = elapsedText;
   elapsedElement.setAttribute("aria-label", `已持续 ${elapsedText}`);
