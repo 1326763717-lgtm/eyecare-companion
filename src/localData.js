@@ -193,6 +193,7 @@ export function getActiveProtectionPlanContext(plans, at = new Date()) {
     return {
       activePlans: [],
       planIds: [],
+      primaryPlanId: null,
       sceneType: null,
       activeReminderIntervalMinutes: null
     };
@@ -201,13 +202,38 @@ export function getActiveProtectionPlanContext(plans, at = new Date()) {
   const activeReminderIntervalMinutes = Math.min(
     ...activePlans.map((plan) => plan.reminderIntervalMinutes)
   );
+  const primaryPlan = activePlans.find(
+    (plan) => plan.reminderIntervalMinutes === activeReminderIntervalMinutes
+  );
 
   return {
     activePlans,
     planIds: activePlans.map((plan) => plan.id),
-    sceneType: activePlans[0].sceneType,
+    primaryPlanId: primaryPlan.id,
+    sceneType: primaryPlan.sceneType,
     activeReminderIntervalMinutes
   };
+}
+
+export function startEyeUseSession(input = {}, storage = getBrowserStorage(), now = getNowIso()) {
+  const records = loadLocalRecords(storage);
+  const sceneType = SCENE_TYPES.includes(input.sceneType) ? input.sceneType : null;
+  const eyeUseSession = {
+    id: createId("eye-use"),
+    planId: typeof input.planId === "string" && input.planId ? input.planId : null,
+    sceneType,
+    startTime: now,
+    endTime: null,
+    durationMinutes: null,
+    activeReminderIntervalMinutes: normalizeReminderInterval(input.activeReminderIntervalMinutes),
+    completedRecoveryCount: 0,
+    createdAt: now
+  };
+
+  return saveLocalRecords(
+    { ...records, eyeUseSessions: [...records.eyeUseSessions, eyeUseSession] },
+    storage
+  );
 }
 
 export function createInitialLocalRecords(now = getNowIso()) {

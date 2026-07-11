@@ -1,6 +1,7 @@
 import {
   clearLocalRecords,
   createProtectionPlanDraft,
+  DEFAULT_REMINDER_INTERVAL_MINUTES,
   deleteProtectionPlan,
   exportLocalRecords,
   formatLocalDataSummary,
@@ -10,6 +11,7 @@ import {
   PROTECTION_PLAN_TEMPLATES,
   REMINDER_INTERVAL_OPTIONS,
   saveProtectionPlan,
+  startEyeUseSession,
   toggleProtectionPlan
 } from "./localData.js";
 
@@ -286,6 +288,9 @@ let selectedPlanTemplateId = "learning";
 let editingPlanId = null;
 let protectionPlanNotice = "";
 let localDataNotice = "";
+let eyeUseTimingNotice = "";
+let homeStateRefreshTimer = null;
+let selectedManualEyeUseScene = null;
 
 function formatWeekdays(weekdays) {
   const weekdaySet = new Set(weekdays);
@@ -475,6 +480,121 @@ function renderActivePlanSummary(records) {
       <span>${overlapText}</span>
     </div>
   `;
+}
+
+function getActiveEyeUseSession(records) {
+  return [...records.eyeUseSessions].reverse().find((session) => session.endTime === null) || null;
+}
+
+function renderEyeUseTimingPanel() {
+  const records = loadLocalRecords();
+  const activeSession = getActiveEyeUseSession(records);
+  const context = getActiveProtectionPlanContext(records.protectionPlans);
+
+  if (activeSession) {
+    const sceneLabel = activeSession.sceneType ? SCENE_LABELS[activeSession.sceneType] || "其他" : "未选择场景";
+    const startedAt = new Date(activeSession.startTime).toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+
+    return `
+      <section class="eye-use-card is-running" aria-label="当前用眼计时">
+        <span class="eye-use-status">用眼计时进行中</span>
+        <h2>${sceneLabel}</h2>
+        <p>${startedAt} 开始 · ${activeSession.activeReminderIntervalMinutes} 分钟恢复间隔</p>
+        <div class="eye-use-primary is-static" role="status">
+          ${renderIcon("clock", "button-icon")}
+          <span>正在记录本次连续用眼</span>
+        </div>
+        <small>暂停、结束和专注页将在后续功能中提供。</small>
+      </section>
+    `;
+  }
+
+  if (context.activePlans.length > 0) {
+    const primaryPlan = context.activePlans.find((plan) => plan.id === context.primaryPlanId);
+    const overlapText = context.activePlans.length > 1 ? `，已按 ${context.activePlans.length} 条重叠计划中的最短间隔` : "";
+
+    return `
+      <section class="eye-use-card is-active-plan" aria-label="当前护眼计划">
+        <span class="eye-use-status">当前命中护眼计划</span>
+        <h2>${escapeHtml(primaryPlan.name)}</h2>
+        <p>${SCENE_LABELS[context.sceneType] || "自定义"} · ${context.activeReminderIntervalMinutes} 分钟恢复间隔${overlapText}</p>
+        <button class="eye-use-primary" type="button" data-start-eye-use="active-plan">
+          ${renderIcon("spark", "button-icon")}
+          <span>按当前计划开始用眼计时</span>
+        </button>
+        ${eyeUseTimingNotice ? `<small role="status">${eyeUseTimingNotice}</small>` : ""}
+      </section>
+    `;
+  }
+
+  return `
+    <section class="eye-use-card" aria-label="手动开始用眼计时">
+      <span class="eye-use-status">当前没有命中的护眼计划</span>
+      <h2>手动开始用眼计时</h2>
+      <p>场景可以选，也可以留空直接开始。默认按 ${DEFAULT_REMINDER_INTERVAL_MINUTES} 分钟记录恢复间隔。</p>
+      <fieldset class="scene-choices">
+        <legend>选择场景（可选）</legend>
+        <div>
+          ${PROTECTION_PLAN_TEMPLATES.slice(0, 4)
+            .map(
+              (template) => `
+                <label>
+                  <input type="radio" name="eye-use-scene" value="${template.sceneType}" ${selectedManualEyeUseScene === template.sceneType ? "checked" : ""} />
+                  <span>${template.label}</span>
+                </label>
+              `
+            )
+            .join("")}
+          <label>
+            <input type="radio" name="eye-use-scene" value="custom" ${selectedManualEyeUseScene === "custom" ? "checked" : ""} />
+            <span>其他</span>
+          </label>
+        </div>
+      </fieldset>
+      <button class="eye-use-primary" type="button" data-start-eye-use="manual">
+        ${renderIcon("clock", "button-icon")}
+        <span>开始用眼计时</span>
+      </button>
+      ${eyeUseTimingNotice ? `<small role="status">${eyeUseTimingNotice}</small>` : ""}
+    </section>
+  `;
+}
+
+function bindEyeUseTimingActions() {
+  document.querySelectorAll('input[name="eye-use-scene"]').forEach((input) => {
+    input.addEventListener("change", () => {
+      selectedManualEyeUseScene = input.value;
+    });
+  });
+
+  document.querySelector('[data-start-eye-use="active-plan"]')?.addEventListener("click", () => {
+    const records = loadLocalRecords();
+    const context = getActiveProtectionPlanContext(records.protectionPlans);
+
+    if (context.activePlans.length === 0) {
+      eyeUseTimingNotice = "当前计划状态已变化，请重新选择开始方式。";
+      renderApp();
+      return;
+    }
+
+    startEyeUseSession({
+      planId: context.primaryPlanId,
+      sceneType: context.sceneType,
+      activeReminderIntervalMinutes: context.activeReminderIntervalMinutes
+    });
+    eyeUseTimingNotice = "本次用眼计时已保存到本机。";
+    renderApp();
+  });
+
+  document.querySelector('[data-start-eye-use="manual"]')?.addEventListener("click", () => {
+    startEyeUseSession({ sceneType: selectedManualEyeUseScene });
+    selectedManualEyeUseScene = null;
+    eyeUseTimingNotice = "本次用眼计时已保存到本机。";
+    renderApp();
+  });
 }
 
 function renderProtectionPlanPanel() {
@@ -732,7 +852,7 @@ function renderPage(pageId) {
       ${page.metrics.map(renderMetricCard).join("")}
     </section>
 
-    ${renderActionCard(page.alert)}
+    ${pageId === "home" ? renderEyeUseTimingPanel() : renderActionCard(page.alert)}
 
     <section class="quick-section" aria-label="${page.sectionTitle}">
       <h2>${page.sectionTitle}</h2>
@@ -747,6 +867,10 @@ function renderPage(pageId) {
 
   if (pageId === "plans") {
     bindProtectionPlanActions();
+  }
+
+  if (pageId === "home") {
+    bindEyeUseTimingActions();
   }
 
   if (pageId === "mine") {
@@ -783,8 +907,21 @@ function renderNavigation(activePageId) {
 
 function renderApp() {
   const activePageId = getActivePageId();
+
+  if (homeStateRefreshTimer) {
+    window.clearTimeout(homeStateRefreshTimer);
+    homeStateRefreshTimer = null;
+  }
+
   renderPage(activePageId);
   renderNavigation(activePageId);
+
+  if (activePageId === "home") {
+    const now = new Date();
+    const millisecondsUntilNextMinute =
+      60_000 - (now.getSeconds() * 1_000 + now.getMilliseconds()) + 50;
+    homeStateRefreshTimer = window.setTimeout(renderApp, millisecondsUntilNextMinute);
+  }
 }
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
