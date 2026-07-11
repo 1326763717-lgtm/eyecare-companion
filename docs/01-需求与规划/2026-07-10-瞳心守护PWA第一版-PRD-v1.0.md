@@ -16,9 +16,10 @@
 - 系统日历提醒用户在计划开始时打开 PWA。
 - 用户进入 PWA 后点击开始护眼计时。
 - PWA 进入低干扰专注页，使用主题色弥散渐变，不展示精灵，不吸引用户继续看屏幕。
-- 达到默认 40 分钟提醒间隔后，App 内提示用户进行 30 秒离屏远眺。
+- 达到默认 40 分钟提醒间隔后，App 内进入与低干扰专注页气质一致的恢复方式选择页，不跳转到底部导航「恢复」页，也不直接开始倒计时。
+- 恢复方式选择页顶部推荐 30 秒离屏恢复，并提供呼吸放松、眼动训练等可选方式；用户选择后再进入对应的恢复倒计时或引导流程。
 - 用户完成 30 秒后点击「我完成了」，进入完成反馈页。
-- 本地记录本次恢复，更新今日恢复次数、用眼负荷、恢复节奏和精灵成长数据。
+- 本地记录本次恢复，更新今日恢复次数、用眼负荷、恢复节奏、精灵成长数据和首页陪伴状态。
 
 第一版不承诺医学检测结果，不声称改善视力或降低近视风险。所有指标都定义为基于用眼计时和恢复记录的习惯提醒指标。
 
@@ -47,9 +48,9 @@
 21. As a user, I want the focus page to use a soft theme-color gradient instead of a mascot, so that it feels calm and non-distracting.
 22. As a user, I want the page to allow my phone to naturally dim or lock, so that the app does not encourage more screen use.
 23. As a user, I want the app to calculate elapsed time when I return to it, so that reminders still work even if I leave or lock the page.
-24. As a user, I want the app to immediately suggest a recovery if I return after exceeding the reminder interval, so that I do not miss the rest opportunity.
+24. As a user, I want an overdue reminder, including one detected when I return to the app, to open a low-distraction recovery method selection page instead of the Recovery tab or an immediate countdown, so that I can choose calmly without losing the immersive timing context.
 25. As a user, I want the app to remind me gently when it is time to rest, so that I do not feel blamed or controlled.
-26. As a user, I want the default recovery to be 30 seconds of off-screen distance viewing, so that the action is short and easy to start.
+26. As a user, I want 30-second off-screen recovery recommended first while breathing relaxation and eye movement training remain available, so that the primary action is clear without removing choice.
 27. As a user, I want the recovery page to reduce interaction during the countdown, so that I actually leave the screen.
 28. As a user, I want an emergency exit during recovery, so that I never feel trapped.
 29. As a user, I want to confirm completion after the 30-second recovery, so that the app records only actions I acknowledge.
@@ -89,6 +90,15 @@
 63. As a product owner, I want event records for reminder shown, recovery started, and recovery completed, so that I can calculate reminder-to-recovery conversion.
 64. As a product owner, I want incomplete recovery records, so that I can understand where users drop off.
 65. As a product owner, I want first-version metrics to be local-first, so that user privacy remains simple.
+66. As a user, I want the home page mascot and message to reflect my real local eye-use and recovery behavior, so that the home page feels like timely companionship rather than a fixed illustration.
+67. As a user, I want the home page to gently increase reminder copy after repeated missed recovery opportunities, so that I understand the need to rest without feeling blamed.
+68. As a user, I want the mascot image to change only after sustained missed recovery opportunities, so that the product remains calm and does not overreact.
+69. As a user, I want completed effective recovery to reset the home page missed-opportunity state, so that positive recovery behavior is reflected immediately.
+70. As a user, I want incomplete or exited recovery not to reset the home page state, so that the app remains honest about recovery behavior.
+71. As a user, I want the home page not to show missed-count numbers, so that reminders do not feel like punishment.
+72. As a user, I want home page companion state to recover after refresh from local records, so that the app stays consistent without cloud sync.
+73. As a user, I want the home page to point me to the next useful action without automatically starting recovery, so that I stay in control.
+74. As a product owner, I want home companion state owned separately from data metrics, so that data-page indicators do not become responsible for mascot images or copy.
 
 ## Implementation Decisions
 
@@ -111,6 +121,9 @@
 - The focus page should use soft theme-color gradient visuals, minimal text, no mascot, and no stimulating animation.
 - Do not request or use wake-lock behavior in the first version; allow the device to naturally dim or lock.
 - On app visibility return, recompute elapsed time from stored timestamps and show a recovery prompt if the interval has been exceeded.
+- Route an interval or return-to-app reminder to a dedicated low-distraction recovery method selection page; do not switch the bottom navigation to Recovery and do not start a countdown automatically.
+- Keep the recovery method selection page visually consistent with the low-distraction focus page: soft theme-color gradient, minimal copy, few actions, no mascot, no charts, no game-like feedback, and no stimulating animation.
+- Recommend 30-second off-screen distance viewing at the top of the selection page, with breathing relaxation and eye movement training available as secondary choices. Start the corresponding countdown or guided flow only after an explicit user selection.
 - Use 30-second off-screen distance viewing as the primary recovery action.
 - Keep breathing relaxation and eye movement training as optional secondary recovery methods.
 - Sort recovery methods through lightweight contextual rules based on active scene and time of day.
@@ -122,6 +135,22 @@
 - Keep mascot growth, but make it a secondary feedback system rather than the main navigation focus.
 - Place mascot growth under completion feedback and the My area rather than as a bottom navigation tab.
 - Use the home page as a state-driven action page rather than a pure status dashboard.
+- Add a first-version 首页陪伴状态: a local-first companion state that selects gentle home page copy and mascot imagery from real eye-use timing, reminder-cycle records, and recovery completion records.
+- 首页陪伴状态 is not a medical detector and not a game task. It exists to show current recovery need and guide the next action.
+- 首页陪伴状态 must use the active eye-use session's `activeReminderIntervalMinutes`, whether that interval came from a protection plan or user customization.
+- A missed recovery opportunity is counted only when the current eye-use session reaches a reminder interval, the corresponding recovery reminder has been shown, and no effective completed recovery occurs before the next reminder cycle.
+- 首页陪伴状态 uses consecutive missed recovery opportunities, not a simple daily total of incomplete or missed events.
+- A completed effective recovery clears the consecutive missed recovery count.
+- Incomplete recovery or early exit does not clear the consecutive missed recovery count.
+- Paused eye-use timing does not create new missed recovery opportunities.
+- The same reminder cycle can only be counted once, even if the page re-renders or the user re-enters the page.
+- After refresh, 首页陪伴状态 must be restored or recomputed from local records.
+- Home state mapping: no active eye-use session shows calm mascot and neutral start copy; 0 consecutive missed opportunities shows healthy/calm mascot and normal companion copy; 1 missed opportunity changes copy only; 2 missed opportunities strengthens copy only; 3 or more missed opportunities switches to tired mascot and gentle copy such as "眼睛有点累了，适合做一次短短的离屏恢复"; completed recovery may briefly show completed/recovered mascot and positive feedback.
+- The home page must not show missed-opportunity numbers, blame the user, create anxiety, or use medical claims.
+- The home page companion state must point to the next actionable step, but it must not automatically start a recovery countdown.
+- Mascot imagery must not appear on the low-distraction focus page, recovery method selection page, or 30-second countdown page.
+- Issue boundary: the data page indicator work may provide behavior status data, but it does not own mascot image selection or home companion copy mapping.
+- Issue boundary: the home companion state, mascot state mapping, home copy mapping, completion-feedback mascot behavior, and local persistence belong to the mascot/home companion issue.
 - Use two core behavior indicators: Eye-Use Load and Recovery Rhythm.
 - Show only status text on the home page for these indicators.
 - Show numeric values and statuses on the data page.
@@ -173,6 +202,28 @@ RecoverySession
 - rewardGranted
 - createdAt
 
+ReminderCycle
+- id
+- eyeUseSessionId
+- cycleIndex
+- intervalMinutes
+- dueAt
+- shownAt
+- status
+- countedAsMissed
+- resolvedByRecoverySessionId
+- createdAt
+
+HomeCompanionState
+- eyeUseSessionId
+- consecutiveMissedRecoveryOpportunities
+- lastCountedReminderCycleId
+- lastEffectiveRecoveryAt
+- temporaryCompletedFeedbackUntil
+- mascotMood
+- homeCopyKey
+- updatedAt
+
 DailySummary
 - date
 - totalEyeUseMinutes
@@ -204,14 +255,23 @@ VisionProfile
 ## Testing Decisions
 
 - Test the feature at user-flow seams rather than internal implementation details.
-- The highest-priority seam is the full user journey: create or select a plan, start eye-use timing, receive or trigger an in-app recovery prompt, complete 30-second off-screen recovery, confirm completion, see feedback, and observe updated local records.
+- The highest-priority seam is the full user journey: create or select a plan, start eye-use timing, receive or trigger an in-app recovery reminder, enter the low-distraction recovery method selection page, choose a method, complete 30-second off-screen recovery, confirm completion, see feedback, and observe updated local records.
 - Test plan management behavior externally: create, edit, enable, disable, and overlap protection plans; verify duplicate reminders are not produced.
 - Test timing behavior by simulating elapsed time through controlled timestamps rather than waiting real 40-minute intervals.
-- Test page visibility behavior by simulating return-to-app recalculation and verifying that overdue recovery prompts appear.
+- Test page visibility behavior by simulating return-to-app recalculation and verifying that overdue reminders enter the low-distraction recovery method selection page without switching to the Recovery tab or starting a countdown automatically.
 - Test recovery completion behavior through observable records: completed sessions receive reward and update summaries; incomplete sessions are recorded without full reward.
 - Test local persistence behavior by reloading the app and verifying plans, sessions, summaries, mascot state, and vision profile remain available.
 - Test export/import behavior by exporting local records, clearing data, importing backup, and verifying restored user-visible state.
 - Test indicator behavior through user-visible outputs: home status, data page score/status, and explanation popup text.
+- Test home companion state through user-visible behavior: mascot image and home copy derive from local eye-use timing, reminder-cycle records, and recovery records rather than fixed configuration.
+- Test home companion threshold boundaries for 0, 1, 2, and 3 consecutive missed recovery opportunities.
+- Test that completed effective recovery clears consecutive missed recovery opportunities.
+- Test that incomplete recovery does not clear consecutive missed recovery opportunities.
+- Test that paused eye-use timing does not accumulate missed recovery opportunities.
+- Test that the same reminder cycle cannot be counted more than once.
+- Test that refresh restores or recomputes the same home companion state from local records.
+- Test that the home page does not display blame-oriented missed-count numbers.
+- Test that mascot imagery is absent from the low-distraction focus page, recovery method selection page, and 30-second countdown page.
 - Test privacy boundaries by verifying no login, cloud sync, camera permission, or system screen-time permission is required for the first-version core flow.
 - Test PWA behavior through installation/add-to-home-screen metadata, offline cache availability for core routes, and reload resilience.
 - Test accessibility basics for core flows: touch target size, readable text, reduced distraction on focus page, and emergency exit availability.
@@ -237,6 +297,7 @@ VisionProfile
 - The first version should be framed as a local-first, privacy-friendly habit reminder tool.
 - Product language should avoid anxiety and command tone. Prefer gentle phrasing such as "该让眼睛离开屏幕 30 秒了" and "这次短恢复完成了".
 - The first-version mascot is a reward and continuity device, not the main product identity.
+- 首页陪伴状态 should make the home page feel responsive to real behavior, but it must remain gentle, local-first, non-medical, and non-punitive.
 - The product should not optimize for app usage time; it should optimize for timely off-screen recovery completion.
 - The most important product metric is reminder-to-recovery conversion, supported by reminder shown, recovery started, recovery completed, and recovery incomplete events.
-- The current workspace does not include an issue tracker configuration. This PRD is saved locally and should be published to the chosen tracker with the `ready-for-agent` label once a tracker is connected.
+- This PRD is saved as the formal planning document and mirrored into the local markdown issue tracker under `.scratch/tongxin-guardian-pwa-v1/PRD.md`.
