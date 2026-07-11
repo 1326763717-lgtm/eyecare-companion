@@ -3,7 +3,12 @@ export const LOCAL_RECORDS_SCHEMA_VERSION = 1;
 export const BACKUP_KIND = "eyecare-companion-local-records-backup";
 export const REMINDER_INTERVAL_OPTIONS = [25, 40, 60, 90];
 export const DEFAULT_REMINDER_INTERVAL_MINUTES = 40;
+export const MIN_REMINDER_INTERVAL_MINUTES = 1;
+export const MAX_REMINDER_INTERVAL_MINUTES = 240;
 export const DEFAULT_PLAN_WEEKDAYS = [1, 2, 3, 4, 5];
+export const OFF_SCREEN_RECOVERY_TYPE = "off-screen-30";
+export const OFF_SCREEN_RECOVERY_DURATION_SECONDS = 30;
+export const RECOVERY_EXIT_REASON_USER_EXIT = "user_exit";
 
 export const PROTECTION_PLAN_TEMPLATES = [
   {
@@ -89,7 +94,11 @@ function normalizeSceneType(sceneType) {
 
 function normalizeReminderInterval(value) {
   const interval = Number(value);
-  return REMINDER_INTERVAL_OPTIONS.includes(interval) ? interval : DEFAULT_REMINDER_INTERVAL_MINUTES;
+  return Number.isInteger(interval) &&
+    interval >= MIN_REMINDER_INTERVAL_MINUTES &&
+    interval <= MAX_REMINDER_INTERVAL_MINUTES
+    ? interval
+    : DEFAULT_REMINDER_INTERVAL_MINUTES;
 }
 
 function normalizeTime(value, fallback) {
@@ -245,10 +254,15 @@ export function getEyeUseSessionTiming(session, now = getNowIso()) {
   const elapsedMilliseconds = Math.max(0, currentMilliseconds - startMilliseconds - pausedMilliseconds);
   const elapsedSeconds = Number.isFinite(elapsedMilliseconds) ? Math.floor(elapsedMilliseconds / 1000) : 0;
   const reminderSeconds = normalizeReminderInterval(session?.activeReminderIntervalMinutes) * 60;
+  const cadenceStartMilliseconds = Date.parse(session?.recoveryCadenceStartedAt || session?.startTime);
+  const cadenceElapsedMilliseconds = Math.max(0, currentMilliseconds - cadenceStartMilliseconds);
+  const cadenceElapsedSeconds = Number.isFinite(cadenceElapsedMilliseconds)
+    ? Math.floor(cadenceElapsedMilliseconds / 1000)
+    : 0;
 
   return {
     elapsedSeconds,
-    secondsUntilRecovery: Math.max(0, reminderSeconds - elapsedSeconds),
+    secondsUntilRecovery: Math.max(0, reminderSeconds - cadenceElapsedSeconds),
     isPaused: Boolean(session?.pausedAt)
   };
 }
@@ -309,6 +323,156 @@ export function recordRecoveryReminderShown(
     { ...records, reminderEvents: [...records.reminderEvents, reminderEvent] },
     storage
   );
+}
+
+export function createOffScreenRecoveryState(input = {}, now = getNowIso()) {
+  return {
+    id: createId("recovery-flow"),
+    type: OFF_SCREEN_RECOVERY_TYPE,
+    eyeUseSessionId: typeof input.eyeUseSessionId === "string" && input.eyeUseSessionId ? input.eyeUseSessionId : null,
+    returnTo: input.returnTo === "recovery" ? "recovery" : input.eyeUseSessionId ? "focus" : "home",
+    startTime: now,
+    status: "countdown",
+    completedRecoverySessionId: null,
+    incompleteRecoverySessionId: null
+  };
+}
+
+export function getOffScreenRecoveryTiming(recoveryState, now = getNowIso()) {
+  const elapsedMilliseconds = Date.parse(now) - Date.parse(recoveryState?.startTime);
+  const elapsedSeconds = Number.isFinite(elapsedMilliseconds)
+    ? Math.max(0, Math.floor(elapsedMilliseconds / 1000))
+    : 0;
+
+  return {
+    elapsedSeconds,
+    remainingSeconds: Math.max(0, OFF_SCREEN_RECOVERY_DURATION_SECONDS - elapsedSeconds),
+    canConfirm: elapsedSeconds >= OFF_SCREEN_RECOVERY_DURATION_SECONDS
+  };
+}
+
+export function advanceOffScreenRecoveryState(recoveryState, now = getNowIso()) {
+  if (!recoveryState || recoveryState.status !== "countdown") return recoveryState;
+  return getOffScreenRecoveryTiming(recoveryState, now).canConfirm
+    ? { ...recoveryState, status: "awaiting-confirmation" }
+    : recoveryState;
+}
+
+export function completeOffScreenRecovery(recoveryState, storage = getBrowserStorage(), now = getNowIso()) {
+  const timing = getOffScreenRecoveryTiming(recoveryState, now);
+  const records = loadLocalRecords(storage);
+
+  if (!recoveryState?.id || recoveryState.type !== OFF_SCREEN_RECOVERY_TYPE || !timing.canConfirm) {
+    return { records, recoveryState, recoverySession: null };
+  }
+
+  const existingRecoverySession = records.recoverySessions.find((session) => session.flowId === recoveryState.id);
+  if (existingRecoverySession) {
+    return {
+      records,
+      recoveryState: {
+        ...recoveryState,
+        status: existingRecoverySession.completed ? "completed" : "exited",
+        completedRecoverySessionId: existingRecoverySession.completed ? existingRecoverySession.id : null,
+        incompleteRecoverySessionId: existingRecoverySession.completed ? null : existingRecoverySession.id
+      },
+      recoverySession: existingRecoverySession
+    };
+  }
+
+  const activeEyeUseSession = records.eyeUseSessions.find(
+    (session) => session.id === recoveryState.eyeUseSessionId && session.endTime === null
+  );
+  const recoverySession = {
+    id: createId("recovery"),
+    flowId: recoveryState.id,
+    eyeUseSessionId: activeEyeUseSession?.id || null,
+    type: OFF_SCREEN_RECOVERY_TYPE,
+    startTime: recoveryState.startTime,
+    endTime: now,
+    durationSeconds: OFF_SCREEN_RECOVERY_DURATION_SECONDS,
+    completed: true,
+    exitReason: null,
+    rewardGranted: true,
+    createdAt: now
+  };
+  const eyeUseSessions = records.eyeUseSessions.map((session) =>
+    session.id === activeEyeUseSession?.id
+      ? {
+          ...session,
+          completedRecoveryCount: (Number(session.completedRecoveryCount) || 0) + 1,
+          recoveryCadenceStartedAt: now
+        }
+      : session
+  );
+  const savedRecords = saveLocalRecords(
+    { ...records, eyeUseSessions, recoverySessions: [...records.recoverySessions, recoverySession] },
+    storage
+  );
+
+  return {
+    records: savedRecords,
+    recoveryState: { ...recoveryState, status: "completed", completedRecoverySessionId: recoverySession.id },
+    recoverySession
+  };
+}
+
+export function exitOffScreenRecovery(
+  recoveryState,
+  storage = getBrowserStorage(),
+  now = getNowIso(),
+  exitReason = RECOVERY_EXIT_REASON_USER_EXIT
+) {
+  const records = loadLocalRecords(storage);
+
+  if (!recoveryState?.id || recoveryState.type !== OFF_SCREEN_RECOVERY_TYPE) {
+    return { records, recoveryState, recoverySession: null };
+  }
+
+  const existingRecoverySession = records.recoverySessions.find((session) => session.flowId === recoveryState.id);
+  if (existingRecoverySession) {
+    return {
+      records,
+      recoveryState: {
+        ...recoveryState,
+        status: existingRecoverySession.completed ? "completed" : "exited",
+        completedRecoverySessionId: existingRecoverySession.completed ? existingRecoverySession.id : null,
+        incompleteRecoverySessionId: existingRecoverySession.completed ? null : existingRecoverySession.id
+      },
+      recoverySession: existingRecoverySession
+    };
+  }
+
+  const timing = getOffScreenRecoveryTiming(recoveryState, now);
+  const linkedEyeUseSession = records.eyeUseSessions.find((session) => session.id === recoveryState.eyeUseSessionId);
+  const recoverySession = {
+    id: createId("recovery"),
+    flowId: recoveryState.id,
+    eyeUseSessionId: linkedEyeUseSession?.id || null,
+    type: OFF_SCREEN_RECOVERY_TYPE,
+    startTime: recoveryState.startTime,
+    endTime: now,
+    durationSeconds: timing.elapsedSeconds,
+    completed: false,
+    exitReason,
+    rewardGranted: false,
+    createdAt: now
+  };
+  const savedRecords = saveLocalRecords(
+    { ...records, recoverySessions: [...records.recoverySessions, recoverySession] },
+    storage
+  );
+
+  return {
+    records: savedRecords,
+    recoveryState: {
+      ...recoveryState,
+      status: "exited",
+      completedRecoverySessionId: null,
+      incompleteRecoverySessionId: recoverySession.id
+    },
+    recoverySession
+  };
 }
 
 function updateEyeUseSession(sessionId, updater, storage, now) {

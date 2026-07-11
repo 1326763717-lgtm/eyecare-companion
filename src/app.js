@@ -1,13 +1,20 @@
 import {
+  advanceOffScreenRecoveryState,
   clearLocalRecords,
+  completeOffScreenRecovery,
+  createOffScreenRecoveryState,
   createProtectionPlanDraft,
   DEFAULT_REMINDER_INTERVAL_MINUTES,
+  MAX_REMINDER_INTERVAL_MINUTES,
+  MIN_REMINDER_INTERVAL_MINUTES,
   deleteProtectionPlan,
   endEyeUseSession,
+  exitOffScreenRecovery,
   exportLocalRecords,
   formatLocalDataSummary,
   getActiveProtectionPlanContext,
   getEyeUseSessionTiming,
+  getOffScreenRecoveryTiming,
   getRecoveryReminderState,
   importLocalRecords,
   loadLocalRecords,
@@ -66,8 +73,8 @@ export const PAGES = {
     mood: "选择一个熟悉的用眼场景，提醒会更容易坚持",
     mascot: "calm",
     metrics: [
-      { label: "默认间隔", value: "40", status: "分钟", icon: "clock", tone: "green" },
-      { label: "计划模板", value: "5", status: "个", icon: "calendar", tone: "blue" }
+      { label: "默认间隔", value: "40", inlineUnit: "min", icon: "clock", tone: "green" },
+      { label: "计划模板", value: "5", inlineUnit: "个", icon: "calendar", tone: "blue" }
     ],
     alert: {
       title: "当前没有启用中的计划",
@@ -221,7 +228,8 @@ function escapeHtml(value) {
 
 function getActivePageId() {
   const requestedPage = window.location.hash.replace("#", "");
-  return requestedPage === "focus" || NAV_ITEMS.some((item) => item.id === requestedPage)
+  return ["focus", "off-screen-recovery", "recovery-complete", "recovery-incomplete"].includes(requestedPage) ||
+    NAV_ITEMS.some((item) => item.id === requestedPage)
     ? requestedPage
     : "home";
 }
@@ -236,8 +244,10 @@ function renderMetricCard(metric) {
     <article class="metric-card metric-card--${metric.tone}">
       <div class="metric-orb">${renderIcon(metric.icon, "metric-icon")}</div>
       <span>${metric.label}</span>
-      <div class="metric-value" aria-label="${metric.value}">${metricValue}</div>
-      <small>${metric.status}</small>
+      <div class="metric-value ${metric.inlineUnit ? "metric-value--inline-unit" : ""}" aria-label="${metric.value}${metric.inlineUnit || ""}">
+        ${metricValue}${metric.inlineUnit ? `<b class="metric-unit">${metric.inlineUnit}</b>` : ""}
+      </div>
+      ${metric.status ? `<small>${metric.status}</small>` : ""}
     </article>
   `;
 }
@@ -299,8 +309,38 @@ let localDataNotice = "";
 let eyeUseTimingNotice = "";
 let homeStateRefreshTimer = null;
 let focusRefreshTimer = null;
+let recoveryRefreshTimer = null;
 let selectedManualEyeUseScene = null;
 let activeRecoveryReminder = null;
+const ACTIVE_RECOVERY_STORAGE_KEY = "eyecare-companion.active-recovery.v1";
+
+function loadActiveRecoveryState() {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(ACTIVE_RECOVERY_STORAGE_KEY)) || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveRecoveryState(state) {
+  try {
+    if (state) window.sessionStorage.setItem(ACTIVE_RECOVERY_STORAGE_KEY, JSON.stringify(state));
+    else window.sessionStorage.removeItem(ACTIVE_RECOVERY_STORAGE_KEY);
+  } catch {
+    // Session storage is optional; the current in-memory flow still works.
+  }
+}
+
+let activeOffScreenRecovery = typeof window === "undefined" ? null : loadActiveRecoveryState();
+let recoveryExitConfirmationVisible = false;
+
+export function startOffScreenRecovery({ eyeUseSessionId = null, returnTo = "home" } = {}) {
+  activeOffScreenRecovery = createOffScreenRecoveryState({ eyeUseSessionId, returnTo });
+  saveActiveRecoveryState(activeOffScreenRecovery);
+  recoveryExitConfirmationVisible = false;
+  window.location.hash = "off-screen-recovery";
+  return activeOffScreenRecovery;
+}
 
 function formatWeekdays(weekdays) {
   const weekdaySet = new Set(weekdays);
@@ -356,6 +396,8 @@ function renderWeekdayOption(option, selectedWeekdays) {
 }
 
 function renderPlanForm(plan) {
+  const usesCustomReminderInterval = !REMINDER_INTERVAL_OPTIONS.includes(plan.reminderIntervalMinutes);
+
   return `
     <form class="plan-form" id="protection-plan-form">
       <input type="hidden" name="id" value="${escapeHtml(plan.id)}" />
@@ -379,9 +421,9 @@ function renderPlanForm(plan) {
           </select>
         </label>
 
-        <label class="field-stack">
+        <div class="field-stack reminder-interval-field">
           <span>提醒间隔</span>
-          <select name="reminderIntervalMinutes">
+          <select name="reminderIntervalPreset" data-reminder-interval-preset>
             ${REMINDER_INTERVAL_OPTIONS.map(
               (minutes) => `
                 <option value="${minutes}" ${minutes === plan.reminderIntervalMinutes ? "selected" : ""}>
@@ -389,8 +431,26 @@ function renderPlanForm(plan) {
                 </option>
               `
             ).join("")}
+            <option value="custom" ${usesCustomReminderInterval ? "selected" : ""}>自定义</option>
           </select>
-        </label>
+          <label class="custom-interval ${usesCustomReminderInterval ? "" : "is-hidden"}" data-custom-interval>
+            <span class="custom-interval-control">
+              <input
+                name="customReminderIntervalMinutes"
+                type="number"
+                min="${MIN_REMINDER_INTERVAL_MINUTES}"
+                max="${MAX_REMINDER_INTERVAL_MINUTES}"
+                step="1"
+                inputmode="numeric"
+                value="${usesCustomReminderInterval ? plan.reminderIntervalMinutes : DEFAULT_REMINDER_INTERVAL_MINUTES}"
+                aria-label="自定义提醒间隔分钟数"
+                ${usesCustomReminderInterval ? "required" : "disabled"}
+              />
+              <b>分钟</b>
+            </span>
+            <small>请输入 ${MIN_REMINDER_INTERVAL_MINUTES}–${MAX_REMINDER_INTERVAL_MINUTES} 分钟</small>
+          </label>
+        </div>
       </div>
 
       <div class="field-grid">
@@ -541,31 +601,51 @@ function renderEyeUseTimingPanel() {
 
   return `
     <section class="eye-use-card" aria-label="手动开始用眼计时">
-      <span class="eye-use-status">当前没有命中的护眼计划</span>
-      <h2>手动开始用眼计时</h2>
-      <p>场景可以选，也可以留空直接开始。默认按 ${DEFAULT_REMINDER_INTERVAL_MINUTES} 分钟记录恢复间隔。</p>
+      <span class="eye-use-status">
+        ${renderIcon("leaf", "eye-use-status-icon")}
+        <span>当前没有命中的护眼计划</span>
+      </span>
+      <div class="eye-use-heading">
+        <h2>手动开始用眼计时</h2>
+        <p>场景可选，也可以留空直接开始。<strong>默认 ${DEFAULT_REMINDER_INTERVAL_MINUTES} 分钟恢复间隔</strong></p>
+      </div>
       <fieldset class="scene-choices">
-        <legend>选择场景（可选）</legend>
+        <legend>
+          <span>选择场景</span>
+          <small>可选</small>
+        </legend>
         <div>
           ${PROTECTION_PLAN_TEMPLATES.slice(0, 4)
             .map(
               (template) => `
                 <label>
                   <input type="radio" name="eye-use-scene" value="${template.sceneType}" ${selectedManualEyeUseScene === template.sceneType ? "checked" : ""} />
-                  <span>${template.label}</span>
+                  <span>
+                    <i class="scene-choice-icon">${renderIcon(
+                      { learning: "calendar", reading: "eye", phone: "bubble", video: "spark" }[template.sceneType],
+                      "scene-choice-symbol"
+                    )}</i>
+                    <b>${template.label}</b>
+                    <em aria-hidden="true">✓</em>
+                  </span>
                 </label>
               `
             )
             .join("")}
           <label>
             <input type="radio" name="eye-use-scene" value="custom" ${selectedManualEyeUseScene === "custom" ? "checked" : ""} />
-            <span>其他</span>
+            <span>
+              <i class="scene-choice-icon">${renderIcon("leaf", "scene-choice-symbol")}</i>
+              <b>其他</b>
+              <em aria-hidden="true">✓</em>
+            </span>
           </label>
         </div>
       </fieldset>
       <button class="eye-use-primary" type="button" data-start-eye-use="manual">
-        ${renderIcon("clock", "button-icon")}
+        <i class="eye-use-button-icon">${renderIcon("clock", "button-icon")}</i>
         <span>开始用眼计时</span>
+        <span class="eye-use-button-arrow" aria-hidden="true">→</span>
       </button>
       ${eyeUseTimingNotice ? `<small role="status">${eyeUseTimingNotice}</small>` : ""}
     </section>
@@ -700,12 +780,186 @@ function renderFocusPage() {
 
   document.querySelector("[data-start-recovery]")?.addEventListener("click", () => {
     activeRecoveryReminder = null;
-    window.location.hash = "recovery";
+    startOffScreenRecovery({ eyeUseSessionId: activeSession.id, returnTo: "focus" });
   });
 
   document.querySelector("[data-dismiss-recovery]")?.addEventListener("click", () => {
     activeRecoveryReminder = null;
     renderApp();
+  });
+}
+
+function renderOffScreenRecoveryPage() {
+  if (!activeOffScreenRecovery) {
+    window.location.hash = "recovery";
+    return;
+  }
+
+  activeOffScreenRecovery = advanceOffScreenRecoveryState(activeOffScreenRecovery);
+  saveActiveRecoveryState(activeOffScreenRecovery);
+  const timing = getOffScreenRecoveryTiming(activeOffScreenRecovery);
+  const pageElement = document.querySelector("#page");
+  pageElement.className = "page page--focus page--off-screen-recovery";
+  pageElement.innerHTML = `
+    <section class="off-screen-recovery" aria-labelledby="off-screen-title">
+      <header class="off-screen-header">
+        <p class="off-screen-kicker"><span>30 秒</span><b>离屏恢复</b></p>
+        <h1 id="off-screen-title">把视线轻轻移开屏幕</h1>
+        <p>找一个远处的安静落点，让眼睛慢慢松下来。</p>
+      </header>
+      <div class="off-screen-visual" aria-live="polite">
+        <div class="off-screen-orbit" aria-hidden="true">
+          <span class="off-screen-horizon"></span>
+          <i></i><i></i><i></i>
+        </div>
+        <div class="off-screen-timer">
+          <span class="off-screen-timer-label">剩余</span>
+          <strong data-recovery-remaining>${timing.remainingSeconds}</strong>
+          <span class="off-screen-timer-unit">秒</span>
+        </div>
+        <p data-recovery-guidance>${timing.canConfirm ? "可以回来轻轻确认了" : "不用盯着数字，把手机放在一旁"}</p>
+      </div>
+      <div class="off-screen-actions">
+        <button class="off-screen-complete" type="button" data-confirm-recovery ${timing.canConfirm ? "" : "hidden disabled"}>
+          <span>我完成了</span><span aria-hidden="true">→</span>
+        </button>
+        ${
+          recoveryExitConfirmationVisible
+            ? `<div class="off-screen-exit-confirm" role="group" aria-label="确认退出 30 秒离屏恢复">
+                <p>这次先停在这里也可以。确定退出吗？</p>
+                <div>
+                  <button type="button" data-cancel-exit>继续恢复</button>
+                  <button type="button" data-confirm-exit>确认退出</button>
+                </div>
+              </div>`
+            : `<button class="off-screen-exit" type="button" data-exit-recovery>紧急退出</button>`
+        }
+      </div>
+    </section>
+  `;
+
+  document.querySelector("[data-confirm-recovery]")?.addEventListener("click", () => {
+    const result = completeOffScreenRecovery(activeOffScreenRecovery);
+    if (!result.recoverySession) return;
+    activeOffScreenRecovery = result.recoveryState;
+    saveActiveRecoveryState(activeOffScreenRecovery);
+    window.location.hash = "recovery-complete";
+  });
+  document.querySelector("[data-exit-recovery]")?.addEventListener("click", () => {
+    recoveryExitConfirmationVisible = true;
+    renderOffScreenRecoveryPage();
+  });
+  document.querySelector("[data-cancel-exit]")?.addEventListener("click", () => {
+    recoveryExitConfirmationVisible = false;
+    renderOffScreenRecoveryPage();
+  });
+  document.querySelector("[data-confirm-exit]")?.addEventListener("click", () => {
+    const result = exitOffScreenRecovery(activeOffScreenRecovery);
+    if (!result.recoverySession || result.recoverySession.completed) return;
+    activeOffScreenRecovery = result.recoveryState;
+    saveActiveRecoveryState(activeOffScreenRecovery);
+    recoveryExitConfirmationVisible = false;
+    window.location.hash = "recovery-incomplete";
+  });
+}
+
+function refreshOffScreenRecovery() {
+  if (!activeOffScreenRecovery || getActivePageId() !== "off-screen-recovery") return;
+  const previousStatus = activeOffScreenRecovery.status;
+  activeOffScreenRecovery = advanceOffScreenRecoveryState(activeOffScreenRecovery);
+  saveActiveRecoveryState(activeOffScreenRecovery);
+  const timing = getOffScreenRecoveryTiming(activeOffScreenRecovery);
+  const remainingElement = document.querySelector("[data-recovery-remaining]");
+  const confirmButton = document.querySelector("[data-confirm-recovery]");
+  const guidanceElement = document.querySelector("[data-recovery-guidance]");
+  if (!remainingElement || !confirmButton) {
+    renderApp();
+    return;
+  }
+  remainingElement.textContent = String(timing.remainingSeconds);
+  confirmButton.disabled = !timing.canConfirm;
+  confirmButton.hidden = !timing.canConfirm;
+  if (guidanceElement) {
+    guidanceElement.textContent = timing.canConfirm ? "可以回来轻轻确认了" : "不用盯着数字，把手机放在一旁";
+  }
+  if (previousStatus !== activeOffScreenRecovery.status) renderOffScreenRecoveryPage();
+}
+
+function renderRecoveryCompletePage() {
+  if (!activeOffScreenRecovery?.completedRecoverySessionId) {
+    window.location.hash = "recovery";
+    return;
+  }
+  const records = loadLocalRecords();
+  const today = new Date().toLocaleDateString("sv-SE");
+  const todayCount = records.recoverySessions.filter(
+    (session) => session.completed && new Date(session.endTime).toLocaleDateString("sv-SE") === today
+  ).length;
+  const linkedEyeUseSession = records.eyeUseSessions.find(
+    (session) => session.id === activeOffScreenRecovery.eyeUseSessionId && session.endTime === null
+  );
+  const hasActiveEyeUseSession = Boolean(linkedEyeUseSession);
+  const pageElement = document.querySelector("#page");
+  pageElement.className = "page page--recovery-complete";
+  pageElement.innerHTML = `
+    <section class="recovery-complete" aria-labelledby="recovery-complete-title">
+      ${renderMascotImage("fresh", "recovery-complete-mascot")}
+      <p class="recovery-complete-kicker"><span aria-hidden="true">✓</span> 离屏恢复已完成</p>
+      <h1 id="recovery-complete-title" aria-label="你完成了一次 30 秒离屏恢复">
+        <span class="recovery-complete-duration"><i>3</i><i>0</i><b>秒</b></span>
+        <span class="recovery-complete-note">视线已经离开屏幕一会儿</span>
+      </h1>
+      <div class="recovery-complete-summary">
+        <article>
+          <p>今日恢复</p>
+          <strong><em>+</em>1</strong>
+          <small>今天已完成 ${todayCount} 次</small>
+        </article>
+        <article>
+          <p>恢复节奏</p>
+          <strong><em>+</em>1</strong>
+          <small>节奏轻轻向前一步</small>
+        </article>
+      </div>
+      <p class="recovery-complete-mascot-copy"><span aria-hidden="true">✦</span> 小精灵恢复了一点精神</p>
+      <button class="recovery-complete-action" type="button" data-finish-recovery>${hasActiveEyeUseSession ? "继续用眼计时" : activeOffScreenRecovery.returnTo === "recovery" ? "返回恢复页" : "返回首页"}</button>
+    </section>
+  `;
+  document.querySelector("[data-finish-recovery]")?.addEventListener("click", () => {
+    const target = hasActiveEyeUseSession ? "focus" : activeOffScreenRecovery.returnTo;
+    activeOffScreenRecovery = null;
+    saveActiveRecoveryState(null);
+    window.location.hash = target;
+  });
+}
+
+function renderRecoveryIncompletePage() {
+  if (!activeOffScreenRecovery?.incompleteRecoverySessionId) {
+    window.location.hash = "recovery";
+    return;
+  }
+  const records = loadLocalRecords();
+  const linkedEyeUseSession = records.eyeUseSessions.find(
+    (session) => session.id === activeOffScreenRecovery.eyeUseSessionId && session.endTime === null
+  );
+  const hasActiveEyeUseSession = Boolean(linkedEyeUseSession);
+  const pageElement = document.querySelector("#page");
+  pageElement.className = "page page--recovery-incomplete";
+  pageElement.innerHTML = `
+    <section class="recovery-incomplete" aria-labelledby="recovery-incomplete-title">
+      <p class="off-screen-kicker">未完成恢复已保存到本机记录</p>
+      <h1 id="recovery-incomplete-title">没关系，稍后我再轻轻提醒你。</h1>
+      <p>这次先停在这里也可以，不会获得完整奖励。</p>
+      <button class="eye-use-primary" type="button" data-leave-incomplete>
+        ${hasActiveEyeUseSession ? "返回低干扰专注页" : activeOffScreenRecovery.returnTo === "recovery" ? "返回恢复页" : "返回首页"}
+      </button>
+    </section>
+  `;
+  document.querySelector("[data-leave-incomplete]")?.addEventListener("click", () => {
+    const target = hasActiveEyeUseSession ? "focus" : activeOffScreenRecovery.returnTo;
+    activeOffScreenRecovery = null;
+    saveActiveRecoveryState(null);
+    window.location.hash = target;
   });
 }
 
@@ -781,6 +1035,23 @@ function renderProtectionPlanPanel() {
 
 function bindProtectionPlanActions() {
   const form = document.querySelector("#protection-plan-form");
+  const reminderIntervalPreset = form?.querySelector("[data-reminder-interval-preset]");
+  const customIntervalField = form?.querySelector("[data-custom-interval]");
+  const customIntervalInput = customIntervalField?.querySelector("input");
+
+  reminderIntervalPreset?.addEventListener("change", () => {
+    const isCustom = reminderIntervalPreset.value === "custom";
+    customIntervalField?.classList.toggle("is-hidden", !isCustom);
+
+    if (customIntervalInput) {
+      customIntervalInput.disabled = !isCustom;
+      customIntervalInput.required = isCustom;
+
+      if (isCustom) {
+        customIntervalInput.focus();
+      }
+    }
+  });
 
   document.querySelectorAll("[data-plan-template]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -835,6 +1106,10 @@ function bindProtectionPlanActions() {
 
     const formData = new FormData(form);
     const weekdays = formData.getAll("weekdays").map(Number);
+    const reminderIntervalMinutes =
+      formData.get("reminderIntervalPreset") === "custom"
+        ? formData.get("customReminderIntervalMinutes")
+        : formData.get("reminderIntervalPreset");
 
     if (weekdays.length === 0) {
       protectionPlanNotice = "请至少选择一个适用星期。";
@@ -849,7 +1124,7 @@ function bindProtectionPlanActions() {
       weekdays,
       startTime: formData.get("startTime"),
       endTime: formData.get("endTime"),
-      reminderIntervalMinutes: formData.get("reminderIntervalMinutes"),
+      reminderIntervalMinutes,
       enabled: formData.get("enabled") === "on"
     });
 
@@ -1018,12 +1293,23 @@ function renderPage(pageId) {
   if (pageId === "mine") {
     bindLocalDataActions();
   }
+
+  if (pageId === "recovery") {
+    const launchRecovery = () => {
+      const activeSession = getActiveEyeUseSession(loadLocalRecords());
+      startOffScreenRecovery({ eyeUseSessionId: activeSession?.id || null, returnTo: "recovery" });
+    };
+    document.querySelector(".alert-card .soft-action--primary")?.addEventListener("click", launchRecovery);
+    document.querySelector(".quick-section .relax-item")?.addEventListener("click", launchRecovery);
+  }
+
 }
 
 function renderNavigation(activePageId) {
   const nav = document.querySelector("#bottom-nav");
-  nav.hidden = activePageId === "focus";
-  if (activePageId === "focus") {
+  const isImmersivePage = ["focus", "off-screen-recovery", "recovery-complete", "recovery-incomplete"].includes(activePageId);
+  nav.hidden = isImmersivePage;
+  if (isImmersivePage) {
     nav.innerHTML = "";
     return;
   }
@@ -1063,9 +1349,19 @@ function renderApp() {
     window.clearInterval(focusRefreshTimer);
     focusRefreshTimer = null;
   }
+  if (recoveryRefreshTimer) {
+    window.clearInterval(recoveryRefreshTimer);
+    recoveryRefreshTimer = null;
+  }
 
   if (activePageId === "focus") {
     renderFocusPage();
+  } else if (activePageId === "off-screen-recovery") {
+    renderOffScreenRecoveryPage();
+  } else if (activePageId === "recovery-complete") {
+    renderRecoveryCompletePage();
+  } else if (activePageId === "recovery-incomplete") {
+    renderRecoveryIncompletePage();
   } else {
     renderPage(activePageId);
   }
@@ -1080,12 +1376,33 @@ function renderApp() {
   if (activePageId === "focus") {
     focusRefreshTimer = window.setInterval(refreshFocusTiming, 1_000);
   }
+  if (activePageId === "off-screen-recovery") {
+    recoveryRefreshTimer = window.setInterval(refreshOffScreenRecovery, 1_000);
+  }
 }
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
-  window.addEventListener("hashchange", renderApp);
+  let previousPageId = getActivePageId();
+  window.addEventListener("hashchange", () => {
+    const nextPageId = getActivePageId();
+    if (
+      previousPageId === "off-screen-recovery" &&
+      nextPageId !== "off-screen-recovery" &&
+      ["countdown", "awaiting-confirmation"].includes(activeOffScreenRecovery?.status)
+    ) {
+      const result = exitOffScreenRecovery(activeOffScreenRecovery);
+      activeOffScreenRecovery = result.recoveryState;
+      saveActiveRecoveryState(activeOffScreenRecovery);
+      recoveryExitConfirmationVisible = false;
+      previousPageId = "recovery-incomplete";
+      window.location.hash = "recovery-incomplete";
+      return;
+    }
+    previousPageId = nextPageId;
+    renderApp();
+  });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && getActivePageId() === "focus") {
+    if (document.visibilityState === "visible" && ["focus", "off-screen-recovery"].includes(getActivePageId())) {
       renderApp();
     }
   });

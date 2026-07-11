@@ -69,6 +69,18 @@ records = loadLocalRecords(storage);
 assert.equal(records.protectionPlans[0].name, "周五阅读", "editing should update the existing plan");
 assert.equal(records.protectionPlans[0].reminderIntervalMinutes, 25, "editing should update reminder interval");
 
+saveProtectionPlan(
+  {
+    ...records.protectionPlans[0],
+    reminderIntervalMinutes: 37
+  },
+  storage,
+  "2026-07-10T10:06:00.000Z"
+);
+
+records = loadLocalRecords(storage);
+assert.equal(records.protectionPlans[0].reminderIntervalMinutes, 37, "custom reminder intervals should persist");
+
 toggleProtectionPlan(records.protectionPlans[0].id, storage);
 records = loadLocalRecords(storage);
 assert.equal(records.protectionPlans[0].enabled, false, "toggle should disable an enabled plan");
@@ -101,7 +113,7 @@ assert.deepEqual(
   records.protectionPlans.map((plan) => plan.id).sort(),
   "overlap context should reference both active plans"
 );
-assert.equal(context.activeReminderIntervalMinutes, 25, "overlap context should use the shortest active interval");
+assert.equal(context.activeReminderIntervalMinutes, 37, "overlap context should use the shortest active interval");
 
 deleteProtectionPlan(basePlan.id, storage);
 records = loadLocalRecords(storage);
