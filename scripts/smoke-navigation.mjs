@@ -17,7 +17,12 @@ assert.deepEqual(
 for (const item of NAV_ITEMS) {
   assert.ok(PAGES[item.id], `${item.label} should have a reachable page destination`);
   assert.ok(PAGES[item.id].question, `${item.label} should have a visible page heading`);
-  assert.ok(PAGES[item.id].mood, `${item.label} should have gentle status copy`);
+  if (item.id === "home") {
+    assert.equal(PAGES[item.id].mood, undefined, "首页 status copy should come from local behavior, not fixed config");
+    assert.equal(PAGES[item.id].mascot, undefined, "首页 mascot should come from local behavior, not fixed config");
+  } else {
+    assert.ok(PAGES[item.id].mood, `${item.label} should have gentle status copy`);
+  }
   assert.ok(PAGES[item.id].alert, `${item.label} should have a primary content card`);
   assert.equal(PAGES[item.id].metrics.length, 2, `${item.label} should keep the two-card status layout`);
 }

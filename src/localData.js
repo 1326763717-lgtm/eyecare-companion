@@ -13,6 +13,14 @@ export const GUIDED_RECOVERY_DURATIONS = Object.freeze({
   "breathing-relaxation": 60,
   "eye-movement-guidance": 45
 });
+export const DAILY_MASCOT_REWARD_POINTS_CAP = 24;
+
+const MASCOT_REWARD_POINTS = Object.freeze({ full: 8, small: 2, none: 0 });
+const EFFECTIVE_RECOVERY_DURATION_SECONDS = Object.freeze({
+  [OFF_SCREEN_RECOVERY_TYPE]: OFF_SCREEN_RECOVERY_DURATION_SECONDS,
+  "off-screen": OFF_SCREEN_RECOVERY_DURATION_SECONDS,
+  ...GUIDED_RECOVERY_DURATIONS
+});
 
 export const PROTECTION_PLAN_TEMPLATES = [
   {
@@ -92,13 +100,47 @@ function createId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function localDateKey(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+function getRecoveryRewardPoints(session) {
+  const level = session?.rewardLevel || (session?.rewardGranted ? "full" : "none");
+  return MASCOT_REWARD_POINTS[level] || 0;
+}
+
 function getActiveRecoveryRewardLevel(records, recoveryState, now) {
-  if (recoveryState.origin !== "active") return "full";
-  const repeatWindowStart = Date.parse(now) - 5 * 60 * 1000;
-  const hasRecentActiveCompletion = records.recoverySessions.some(
-    (session) => session.completed && session.rewardLevel === "small" && Date.parse(session.endTime) >= repeatWindowStart
-  );
-  return hasRecentActiveCompletion ? "none" : "small";
+  let rewardLevel = "full";
+  if (recoveryState.origin === "active") {
+    const repeatWindowStart = Date.parse(now) - 5 * 60 * 1000;
+    const hasRecentActiveCompletion = records.recoverySessions.some(
+      (session) => session.completed && session.rewardLevel === "small" && Date.parse(session.endTime) >= repeatWindowStart
+    );
+    rewardLevel = hasRecentActiveCompletion ? "none" : "small";
+  }
+
+  const today = localDateKey(now);
+  const rewardedToday = records.recoverySessions
+    .filter((session) => session.completed && localDateKey(session.endTime || session.createdAt) === today)
+    .reduce((total, session) => total + getRecoveryRewardPoints(session), 0);
+  return rewardedToday + MASCOT_REWARD_POINTS[rewardLevel] > DAILY_MASCOT_REWARD_POINTS_CAP
+    ? "none"
+    : rewardLevel;
+}
+
+function applyMascotGrowth(mascotState, rewardLevel, now) {
+  const rewardPoints = MASCOT_REWARD_POINTS[rewardLevel] || 0;
+  if (rewardPoints === 0) return mascotState;
+  const badges = new Set(asArray(mascotState?.badges));
+  badges.add("first-recovery");
+  return {
+    ...mascotState,
+    energy: Math.min(100, Math.max(0, Number(mascotState?.energy) || 0) + rewardPoints),
+    badges: [...badges],
+    updatedAt: now
+  };
 }
 
 function normalizeSceneType(sceneType) {
@@ -117,6 +159,26 @@ function normalizeReminderInterval(value) {
 function timestampMilliseconds(value) {
   const milliseconds = Date.parse(value);
   return Number.isFinite(milliseconds) ? milliseconds : null;
+}
+
+export function isEffectiveCompletedRecoverySession(session, now = getNowIso()) {
+  const requiredDurationSeconds = EFFECTIVE_RECOVERY_DURATION_SECONDS[session?.type];
+  const startMilliseconds = timestampMilliseconds(session?.startTime);
+  const endMilliseconds = timestampMilliseconds(session?.endTime || session?.createdAt);
+  const nowMilliseconds = timestampMilliseconds(now);
+  return session?.completed === true &&
+    Number.isFinite(requiredDurationSeconds) &&
+    Number(session.durationSeconds) >= requiredDurationSeconds &&
+    startMilliseconds !== null &&
+    endMilliseconds !== null &&
+    endMilliseconds >= startMilliseconds &&
+    (nowMilliseconds === null || endMilliseconds <= nowMilliseconds);
+}
+
+export function getActiveEyeUseSession(records) {
+  return [...asArray(records?.eyeUseSessions)]
+    .reverse()
+    .find((session) => session?.endTime === null) || null;
 }
 
 function getRecoveryCadenceStartedAt(session) {
@@ -490,7 +552,12 @@ function finishGuidedRecovery(recoveryState, completed, storage, now, exitReason
       : session)
     : records.eyeUseSessions;
   const saved = saveLocalRecords(
-    { ...records, eyeUseSessions, recoverySessions: [...records.recoverySessions, recoverySession] },
+    {
+      ...records,
+      eyeUseSessions,
+      recoverySessions: [...records.recoverySessions, recoverySession],
+      mascotState: completed ? applyMascotGrowth(records.mascotState, rewardLevel, now) : records.mascotState
+    },
     storage
   );
   return {
@@ -583,7 +650,12 @@ export function completeOffScreenRecovery(recoveryState, storage = getBrowserSto
       : session
   );
   const savedRecords = saveLocalRecords(
-    { ...records, eyeUseSessions, recoverySessions: [...records.recoverySessions, recoverySession] },
+    {
+      ...records,
+      eyeUseSessions,
+      recoverySessions: [...records.recoverySessions, recoverySession],
+      mascotState: applyMascotGrowth(records.mascotState, rewardLevel, now)
+    },
     storage
   );
 
@@ -910,6 +982,7 @@ export function formatLocalDataSummary(records = loadLocalRecords()) {
     recoverySessions: records.recoverySessions.length,
     dailySummaries: records.dailySummaries.length,
     mascotLevel: records.mascotState.level,
+    mascotEnergy: records.mascotState.energy,
     hasVisionProfile:
       records.visionProfile.leftMyopiaDegree !== null ||
       records.visionProfile.rightMyopiaDegree !== null ||

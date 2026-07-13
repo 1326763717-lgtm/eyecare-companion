@@ -14,6 +14,7 @@ import {
   exitGuidedRecovery,
   exportLocalRecords,
   formatLocalDataSummary,
+  getActiveEyeUseSession,
   getActiveProtectionPlanContext,
   getEyeUseSessionTiming,
   getOffScreenRecoveryTiming,
@@ -42,6 +43,7 @@ import {
   getHomeIndicatorStatuses,
   getTrendConclusion
 } from "./eyeUseMetrics.js";
+import { deriveHomeCompanionState } from "./homeCompanion.js";
 
 export const NAV_ITEMS = [
   { id: "home", label: "首页", icon: "home" },
@@ -62,8 +64,6 @@ export const PAGES = {
   home: {
     greeting: "下午好",
     question: "你的眼睛感觉如何？",
-    mood: "眼睛有点累了，适合做一次短短的离屏恢复。",
-    mascot: "tired",
     metrics: [
       { label: "用眼负荷", value: "暂无记录", icon: "pulse", tone: "green", displayMode: "status" },
       { label: "恢复节奏", value: "0", inlineUnit: "次", icon: "coffee", tone: "blue", displayMode: "count" }
@@ -610,11 +610,7 @@ function renderActivePlanSummary(records) {
   `;
 }
 
-function getActiveEyeUseSession(records) {
-  return [...records.eyeUseSessions].reverse().find((session) => session.endTime === null) || null;
-}
-
-function renderEyeUseTimingPanel() {
+function renderEyeUseTimingPanel(homeCompanionState) {
   const records = loadLocalRecords();
   const activeSession = getActiveEyeUseSession(records);
   const context = getActiveProtectionPlanContext(records.protectionPlans);
@@ -631,9 +627,9 @@ function renderEyeUseTimingPanel() {
         <span class="eye-use-status">用眼计时进行中</span>
         <h2>${sceneLabel}</h2>
         <p>${startedAt} 开始 · ${activeSession.activeReminderIntervalMinutes} 分钟恢复间隔</p>
-        <button class="eye-use-primary" type="button" data-open-focus>
-          ${renderIcon("clock", "button-icon")}
-          <span>返回低干扰专注页</span>
+        <button class="eye-use-primary" type="button" ${homeCompanionState?.primaryAction.key === "choose-recovery" ? "data-open-recovery-selection" : "data-open-focus"}>
+          ${renderIcon(homeCompanionState?.primaryAction.key === "choose-recovery" ? "recoveryLeaf" : "clock", "button-icon")}
+          <span>${escapeHtml(homeCompanionState?.primaryAction.label || "继续查看用眼计时")}</span>
         </button>
       </section>
     `;
@@ -713,6 +709,24 @@ function renderEyeUseTimingPanel() {
 function bindEyeUseTimingActions() {
   document.querySelector("[data-open-focus]")?.addEventListener("click", () => {
     window.location.hash = "focus";
+  });
+
+  document.querySelector("[data-open-recovery-selection]")?.addEventListener("click", () => {
+    const records = loadLocalRecords();
+    const activeSession = getActiveEyeUseSession(records);
+    if (!activeSession) return;
+    const reminderState = getRecoveryReminderState(activeSession, records.reminderEvents);
+    activeRecoveryReminder = {
+      eyeUseSessionId: activeSession.id,
+      cadenceStartedAt: reminderState.cadenceStartedAt,
+      reminderNumber: reminderState.reminderNumber
+    };
+    recordRecoveryReminderShown(
+      activeSession.id,
+      reminderState.cadenceStartedAt,
+      reminderState.reminderNumber
+    );
+    window.location.hash = "recovery-method-selection";
   });
 
   document.querySelectorAll('input[name="eye-use-scene"]').forEach((input) => {
@@ -1365,7 +1379,7 @@ function renderLocalDataPanel() {
         <span><strong>${summary.eyeUseSessions}</strong>用眼计时</span>
         <span><strong>${summary.recoverySessions}</strong>恢复记录</span>
         <span><strong>${summary.dailySummaries}</strong>每日汇总</span>
-        <span><strong>${summary.mascotLevel}</strong>精灵等级</span>
+        <span><strong>${summary.mascotEnergy}</strong>精灵精神</span>
         <span><strong>${summary.hasVisionProfile ? "已" : "未"}</strong>视力档案</span>
       </div>
 
@@ -1611,7 +1625,11 @@ function renderPage(pageId) {
   if (pageId === "data") { renderDataPage(); return; }
   if (pageId === "recovery") { renderRecoveryTab(); return; }
   const page = PAGES[pageId];
-  const homeStatuses = pageId === "home" ? getHomeIndicatorStatuses(loadLocalRecords(), new Date()) : null;
+  const homeRecords = pageId === "home" ? loadLocalRecords() : null;
+  const homeStatuses = homeRecords ? getHomeIndicatorStatuses(homeRecords, new Date()) : null;
+  const homeCompanionState = homeRecords ? deriveHomeCompanionState(homeRecords, new Date()) : null;
+  const pageMascot = homeCompanionState?.mascotImageKey || page.mascot;
+  const pageMood = homeCompanionState?.headline || page.mood;
   const pageMetrics = homeStatuses
     ? [
         { label: "用眼负荷", value: homeStatuses.eyeUseLoad, icon: "pulse", tone: "green", displayMode: "status" },
@@ -1639,17 +1657,17 @@ function renderPage(pageId) {
     </header>
 
     <section class="mascot-stage" aria-labelledby="page-title">
-      <div class="mascot-frame mascot-frame--${page.mascot}" aria-hidden="true">
-        ${renderMascotImage(page.mascot)}
+      <div class="mascot-frame mascot-frame--${pageMascot}" aria-hidden="true">
+        ${renderMascotImage(pageMascot)}
       </div>
-      <p>${page.mood}</p>
+      <p>${escapeHtml(pageMood)}</p>
     </section>
 
     <section class="metric-grid" aria-label="当前状态概览">
       ${pageMetrics.map(renderMetricCard).join("")}
     </section>
 
-    ${pageId === "home" ? renderEyeUseTimingPanel() : renderActionCard(page.alert)}
+    ${pageId === "home" ? renderEyeUseTimingPanel(homeCompanionState) : renderActionCard(page.alert)}
 
     <section class="quick-section" aria-label="${page.sectionTitle}">
       <h2>${page.sectionTitle}</h2>
