@@ -5,6 +5,6 @@
   "type": "module",
   "scripts": {
     "start": "node scripts/serve.mjs",
-    "test": "node scripts/smoke-navigation.mjs && node scripts/smoke-local-records.mjs && node scripts/smoke-protection-plans.mjs && node scripts/smoke-eye-use-timing.mjs && node scripts/smoke-low-distraction-focus.mjs && node scripts/smoke-recovery-reminder.mjs && node scripts/smoke-off-screen-recovery.mjs && node scripts/smoke-incomplete-recovery-exit.mjs && node scripts/smoke-contextual-recovery-tab.mjs && node scripts/smoke-eye-use-metrics.mjs && node scripts/smoke-home-companion.mjs"
+    "test": "node scripts/smoke-navigation.mjs && node scripts/smoke-local-records.mjs && node scripts/smoke-protection-plans.mjs && node scripts/smoke-eye-use-timing.mjs && node scripts/smoke-low-distraction-focus.mjs && node scripts/smoke-recovery-reminder.mjs && node scripts/smoke-off-screen-recovery.mjs && node scripts/smoke-incomplete-recovery-exit.mjs && node scripts/smoke-contextual-recovery-tab.mjs && node scripts/smoke-eye-use-metrics.mjs && node scripts/smoke-home-companion.mjs && node scripts/smoke-calendar-export.mjs"
   }
 }

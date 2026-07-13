@@ -1846,6 +1846,64 @@ button {
   gap: 7px;
 }
 
+.plan-calendar-export {
+  display: grid;
+  gap: 6px;
+}
+
+.plan-calendar-export small {
+  color: #7d8985;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.plan-calendar-action {
+  display: inline-flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 14px;
+  color: #397c61;
+  border: 1px solid rgba(121, 207, 160, 0.3);
+  border-radius: 15px;
+  background: linear-gradient(180deg, rgba(234, 248, 240, 0.96), rgba(221, 244, 245, 0.82));
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.calendar-export-note {
+  display: grid;
+  gap: 5px;
+  margin-top: 15px;
+  padding: 13px 14px;
+  color: #536b62;
+  border: 1px solid rgba(124, 188, 235, 0.16);
+  border-radius: 16px;
+  background: rgba(244, 250, 252, 0.88);
+}
+
+.calendar-export-note strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #3e7863;
+  font-size: 13px;
+}
+
+.calendar-export-note p,
+.calendar-export-note small {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.calendar-export-note small {
+  color: #82908b;
+}
+
 .plan-card-actions button {
   width: 100%;
   min-width: 0;

@@ -33,6 +33,11 @@ import {
   toggleProtectionPlan
 } from "./localData.js";
 import {
+  CalendarExportError,
+  createProtectionPlanCalendar,
+  downloadCalendarFile
+} from "./calendarExport.js";
+import {
   RECOVERY_METHOD_TYPES,
   recommendRecoveryMethods,
   startRecoveryMethod
@@ -575,6 +580,18 @@ function renderPlanCard(plan) {
             <strong>${plan.reminderIntervalMinutes} 分钟</strong>
           </span>
         </div>
+      </div>
+      <div class="plan-calendar-export">
+        <button
+          class="plan-calendar-action"
+          type="button"
+          data-plan-calendar="${escapeHtml(plan.id)}"
+          aria-label="导出${escapeHtml(plan.name)}的日历提醒"
+        >
+          ${renderIcon("download", "button-icon")}
+          <span>导出日历提醒</span>
+        </button>
+        ${plan.enabled ? "" : "<small>计划当前未启用，导出不会替你启用计划。</small>"}
       </div>
       <div class="plan-card-actions">
         <button type="button" data-plan-edit="${plan.id}">编辑</button>
@@ -1248,6 +1265,12 @@ function renderProtectionPlanPanel() {
 
       ${protectionPlanNotice ? `<p class="data-notice" role="status">${protectionPlanNotice}</p>` : ""}
 
+      <div class="calendar-export-note">
+        <strong>${renderIcon("calendar", "button-icon")} 系统日历提醒</strong>
+        <p>日历只提醒你在计划开始时打开瞳心守护；开始用眼计时后的恢复节奏由App内提醒负责。</p>
+        <small>删除本机计划不会自动移除已加入系统日历的事件。</small>
+      </div>
+
       <div class="plan-list" aria-label="已创建的护眼计划">
         ${
           records.protectionPlans.length
@@ -1292,6 +1315,33 @@ function bindProtectionPlanActions() {
     button.addEventListener("click", () => {
       editingPlanId = button.dataset.planEdit;
       protectionPlanNotice = "";
+      renderApp();
+    });
+  });
+
+  document.querySelectorAll("[data-plan-calendar]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const plan = loadLocalRecords().protectionPlans.find((item) => item.id === button.dataset.planCalendar);
+
+      if (!plan) {
+        protectionPlanNotice = "没有找到这条护眼计划，请刷新后再试。";
+        renderApp();
+        return;
+      }
+
+      if (!plan.enabled) {
+        const confirmed = window.confirm("这条计划当前未启用。仍要导出计划开始提醒吗？导出不会启用计划。");
+        if (!confirmed) return;
+      }
+
+      try {
+        downloadCalendarFile(createProtectionPlanCalendar(plan));
+        protectionPlanNotice = "日历提醒已导出，可在系统日历中打开并添加。";
+      } catch (error) {
+        protectionPlanNotice =
+          error instanceof CalendarExportError ? error.message : "暂时无法导出日历提醒，请稍后再试。";
+      }
+
       renderApp();
     });
   });
