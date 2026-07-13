@@ -13,7 +13,6 @@ import {
   exitOffScreenRecovery,
   exitGuidedRecovery,
   exportLocalRecords,
-  formatLocalDataSummary,
   getActiveEyeUseSession,
   getActiveProtectionPlanContext,
   getEyeUseSessionTiming,
@@ -29,8 +28,10 @@ import {
   resumeEyeUseSession,
   recordRecoveryReminderShown,
   saveProtectionPlan,
+  saveVisionProfile,
   startEyeUseSession,
-  toggleProtectionPlan
+  toggleProtectionPlan,
+  visionProfileToFormValues
 } from "./localData.js";
 import {
   CalendarExportError,
@@ -49,6 +50,12 @@ import {
   getTrendConclusion
 } from "./eyeUseMetrics.js";
 import { deriveHomeCompanionState } from "./homeCompanion.js";
+import {
+  detectPwaInstallEnvironment,
+  getPwaInstallPresentation,
+  PWA_INSTALL_DISMISSED_KEY
+} from "./pwaInstall.js";
+import { registerServiceWorker } from "./registerServiceWorker.js";
 
 export const NAV_ITEMS = [
   { id: "home", label: "首页", icon: "home" },
@@ -170,11 +177,12 @@ export const PAGES = {
       detail: "支持导出、导入和清除本机数据",
       message: "你的记录默认保存在当前设备中。",
       icon: "user",
-      actions: ["管理本机数据", "查看视力档案"]
+      actions: ["管理本机数据", "查看视力档案"],
+      actionIds: ["manage-local-data", "edit-vision-profile"]
     },
     sectionTitle: "我的工具",
     list: [
-      { title: "视力档案", detail: "可选记录个人验光信息", tone: "green" },
+      { title: "视力档案", detail: "可选记录个人验光信息", tone: "green", action: "edit-vision-profile" },
       { title: "精灵成长", detail: "恢复完成后的轻量反馈", tone: "blue" },
       { title: "导入导出", detail: "备份或恢复本机记录", tone: "warm" }
     ]
@@ -216,6 +224,7 @@ const iconPaths = {
   recoveryLeaf: ["M18.6 4.4c-6.4.8-10.3 4.4-11.7 10.8", "M18.6 4.4c.5 6.6-3 10.6-9.4 10.8", "M7.2 16.8c2.3-1.7 4.4-4.2 6.3-7.4"],
   cloud: ["M6.2 16.9h11.1a3.25 3.25 0 0 0 .35-6.48A5.25 5.25 0 0 0 7.7 11.8a2.7 2.7 0 0 0-1.5 5.1Z"],
   arrowRight: ["M5 12h13", "m14 7 5 5-5 5"],
+  arrowLeft: ["M19 12H6", "m10 5-5 5 5 5"],
   grass: ["M5.5 18.5c.4-3.7 1.8-6.3 4.2-7.7", "M10.7 18.5c0-4 1.2-7 3.6-9", "M15.7 18.5c.1-2.6 1-4.6 2.8-6.1", "M4 19h16"],
   download: ["M12 4v10", "M8 10l4 4 4-4", "M5 20h14"],
   upload: ["M12 20V10", "M8 14l4-4 4 4", "M5 4h14"],
@@ -318,7 +327,7 @@ function renderActionCard(alert) {
         ${alert.actions
           .map(
             (action, index) => `
-              <button class="soft-action ${index === 0 ? "soft-action--primary" : ""}" type="button">
+              <button class="soft-action ${index === 0 ? "soft-action--primary" : ""}" type="button" ${alert.actionIds?.[index] === "edit-vision-profile" ? 'data-vision-profile-action="edit-vision-profile"' : ""}>
                 ${renderIcon(index === 0 ? "spark" : "bars", "button-icon")}
                 <span>${action}</span>
               </button>
@@ -332,7 +341,7 @@ function renderActionCard(alert) {
 
 function renderListItem(item) {
   return `
-    <button class="relax-item relax-item--${item.tone}" type="button">
+    <button class="relax-item relax-item--${item.tone}" type="button" ${item.action === "edit-vision-profile" ? 'data-vision-profile-action="edit-vision-profile"' : ""}>
       <span class="relax-badge">${renderIcon(item.tone === "blue" ? "bubble" : "leaf", "relax-icon")}</span>
       <span class="relax-copy">
         <strong>${item.title}</strong>
@@ -347,6 +356,10 @@ let selectedPlanTemplateId = "learning";
 let editingPlanId = null;
 let protectionPlanNotice = "";
 let localDataNotice = "";
+let visionProfileEditorOpen = false;
+let visionProfileDraft = null;
+let visionProfileNotice = "";
+let visionProfileErrorField = "";
 let eyeUseTimingNotice = "";
 let homeStateRefreshTimer = null;
 let focusRefreshTimer = null;
@@ -354,6 +367,35 @@ let recoveryRefreshTimer = null;
 let selectedManualEyeUseScene = null;
 let activeRecoveryReminder = null;
 const ACTIVE_RECOVERY_STORAGE_KEY = "eyecare-companion.active-recovery.v1";
+let deferredInstallPrompt = null;
+let pwaInstallCompleted = false;
+let pwaInstallNotice = "";
+
+function loadPwaInstallDismissed() {
+  try {
+    return window.sessionStorage.getItem(PWA_INSTALL_DISMISSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+let pwaInstallDismissed = typeof window === "undefined" ? false : loadPwaInstallDismissed();
+
+export function shouldRefreshForVisibilityChange({
+  visibilityState = typeof document === "undefined" ? "hidden" : document.visibilityState,
+  isVisionProfileEditing = visionProfileEditorOpen,
+  activePageId = typeof window === "undefined" ? null : getActivePageId()
+} = {}) {
+  return visibilityState === "visible" && !(activePageId === "mine" && isVisionProfileEditing);
+}
+
+export function shouldPreserveActiveVisionProfileForm({
+  activePageId = typeof window === "undefined" ? null : getActivePageId(),
+  isVisionProfileEditing = visionProfileEditorOpen,
+  hasActiveForm = typeof document !== "undefined" && Boolean(document.querySelector("#vision-profile-form"))
+} = {}) {
+  return activePageId === "mine" && isVisionProfileEditing && hasActiveForm;
+}
 
 function loadActiveRecoveryState() {
   try {
@@ -1411,26 +1453,15 @@ function bindProtectionPlanActions() {
 }
 
 function renderLocalDataPanel() {
-  const records = loadLocalRecords();
-  const summary = formatLocalDataSummary(records);
-
   return `
-    <section class="data-control-card" aria-label="本机数据管理">
+    <section class="data-control-card mine-data-card" aria-labelledby="local-data-title">
       <div class="data-control-header">
         <div>
-          <h2>本机数据管理</h2>
-          <p>记录默认只保存在当前设备，不需要登录，也不会云同步。</p>
+          <span class="mine-section-kicker">数据与隐私</span>
+          <h2 id="local-data-title">本机数据由你掌握</h2>
+          <p>无需登录，不会云同步。你可以随时备份、恢复或清除全部本机记录。</p>
         </div>
         <span class="data-pill">本机优先</span>
-      </div>
-
-      <div class="data-summary-grid" aria-label="本机记录概览">
-        <span><strong>${summary.protectionPlans}</strong>护眼计划</span>
-        <span><strong>${summary.eyeUseSessions}</strong>用眼计时</span>
-        <span><strong>${summary.recoverySessions}</strong>恢复记录</span>
-        <span><strong>${summary.dailySummaries}</strong>每日汇总</span>
-        <span><strong>${summary.mascotEnergy}</strong>精灵精神</span>
-        <span><strong>${summary.hasVisionProfile ? "已" : "未"}</strong>视力档案</span>
       </div>
 
       <div class="data-actions">
@@ -1454,6 +1485,165 @@ function renderLocalDataPanel() {
   `;
 }
 
+export function renderPwaInstallPanel(options = {}) {
+  const environment = options.environment || detectPwaInstallEnvironment();
+  const presentation = getPwaInstallPresentation({
+    environment: pwaInstallCompleted ? { ...environment, installed: true } : environment,
+    promptAvailable: options.promptAvailable ?? Boolean(deferredInstallPrompt),
+    dismissed: options.dismissed ?? pwaInstallDismissed
+  });
+
+  if (!presentation.visible) {
+    return "";
+  }
+
+  const guidance = presentation.kind === "ios-instructions"
+    ? `<ol class="pwa-install-steps"><li>点击 Safari 底部或顶部的分享按钮</li><li>选择“添加到主屏幕”</li></ol>`
+    : `<p>${presentation.description}</p>`;
+
+  return `
+    <section class="data-control-card pwa-install-card" aria-labelledby="pwa-install-title">
+      <div class="pwa-install-icon" aria-hidden="true">${renderIcon("download", "pwa-install-symbol")}</div>
+      <div class="pwa-install-copy">
+        <span class="mine-section-kicker">桌面入口</span>
+        <h2 id="pwa-install-title">${presentation.title}</h2>
+        ${guidance}
+        <small>首次成功打开后，核心页面和本机记录可在弱网或离线时继续使用。</small>
+      </div>
+      ${presentation.kind === "prompt" ? `<button class="pwa-install-action" type="button" data-pwa-install-action>${presentation.actionLabel}</button>` : ""}
+      ${pwaInstallNotice ? `<p class="pwa-install-notice" role="status">${pwaInstallNotice}</p>` : ""}
+    </section>
+  `;
+}
+
+function getTodayDateInputValue(date = new Date()) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+function formatVisionDegree(value) {
+  return value === "" ? "未填写" : `${value} 度`;
+}
+
+function renderVisionProfileField({ name, label, value, max, errorField }) {
+  const hasError = errorField === name;
+  return `
+    <label class="vision-field">
+      <span class="vision-field-label">${label}<small>度</small></span>
+      <span class="vision-input-wrap">
+        <input
+          type="number"
+          name="${name}"
+          value="${escapeHtml(value)}"
+          min="0"
+          max="${max}"
+          step="1"
+          inputmode="numeric"
+          placeholder="例如 300"
+          aria-invalid="${hasError}"
+          ${hasError ? 'aria-describedby="vision-profile-error"' : ""}
+        />
+      </span>
+    </label>
+  `;
+}
+
+export function renderVisionProfilePanel(options = {}) {
+  const profile = options.profile || loadLocalRecords().visionProfile;
+  const editorOpen = options.editorOpen ?? visionProfileEditorOpen;
+  const draft = options.draft ?? visionProfileDraft;
+  const notice = options.notice ?? visionProfileNotice;
+  const errorField = options.errorField ?? visionProfileErrorField;
+  const values = draft || visionProfileToFormValues(profile);
+  const hasSavedValue = Object.entries(profile).some(([key, value]) => key !== "updatedAt" && value !== null);
+
+  return `
+    <section class="vision-profile-card" aria-labelledby="vision-profile-title">
+      ${editorOpen ? `
+        <button class="vision-profile-back" type="button" data-vision-profile-action="back" aria-label="返回我的">
+          ${renderIcon("arrowLeft", "vision-profile-back-icon")}
+          <span>返回我的</span>
+        </button>
+      ` : ""}
+      <div class="vision-profile-heading">
+        <div>
+          <span class="mine-section-kicker">个人记录</span>
+          <h2 id="vision-profile-title">视力档案</h2>
+          <p>选填，不填写也能正常使用全部护眼功能。</p>
+        </div>
+        <span class="vision-optional-pill">选填</span>
+      </div>
+      <div class="vision-profile-privacy">${renderIcon("user", "vision-privacy-icon")}<p>视力档案仅用于个人记录，默认保存在当前设备中，不参与医学风险评分。</p></div>
+
+      ${editorOpen ? `
+        <form class="vision-profile-form" id="vision-profile-form" novalidate>
+          <section class="vision-eye-section" aria-labelledby="left-eye-title">
+            <div class="vision-eye-heading"><h3 id="left-eye-title">左眼</h3><span>均可留空</span></div>
+            <div class="vision-fields">
+              ${renderVisionProfileField({ name: "leftMyopiaDegree", label: "近视度数", value: values.leftMyopiaDegree, max: 2000, errorField })}
+              ${renderVisionProfileField({ name: "leftAstigmatism", label: "散光度数", value: values.leftAstigmatism, max: 1000, errorField })}
+            </div>
+          </section>
+          <section class="vision-eye-section" aria-labelledby="right-eye-title">
+            <div class="vision-eye-heading"><h3 id="right-eye-title">右眼</h3><span>均可留空</span></div>
+            <div class="vision-fields">
+              ${renderVisionProfileField({ name: "rightMyopiaDegree", label: "近视度数", value: values.rightMyopiaDegree, max: 2000, errorField })}
+              ${renderVisionProfileField({ name: "rightAstigmatism", label: "散光度数", value: values.rightAstigmatism, max: 1000, errorField })}
+            </div>
+          </section>
+          <div class="vision-profile-meta-fields">
+            <label class="vision-field">
+              <span class="vision-field-label">是否佩戴眼镜</span>
+              <select name="wearsGlasses" aria-invalid="${errorField === "wearsGlasses"}">
+                <option value="" ${values.wearsGlasses === "" ? "selected" : ""}>未选择</option>
+                <option value="true" ${values.wearsGlasses === "true" ? "selected" : ""}>是</option>
+                <option value="false" ${values.wearsGlasses === "false" ? "selected" : ""}>否</option>
+              </select>
+            </label>
+            <label class="vision-field">
+              <span class="vision-field-label">最近一次验光时间</span>
+              <input type="date" name="lastCheckDate" value="${escapeHtml(values.lastCheckDate)}" max="${getTodayDateInputValue()}" aria-invalid="${errorField === "lastCheckDate"}" />
+            </label>
+          </div>
+          ${notice ? `<p class="vision-profile-notice ${errorField ? "is-error" : ""}" id="vision-profile-error" role="${errorField ? "alert" : "status"}">${escapeHtml(notice)}</p>` : ""}
+          <p class="vision-profile-guidance">如需了解视力状况，请以专业验光或医疗机构意见为准。</p>
+          <div class="vision-profile-actions">
+            <button class="vision-profile-cancel" type="button" data-vision-profile-action="cancel">取消</button>
+            <button class="vision-profile-save" type="submit">保存到本机</button>
+          </div>
+        </form>
+      ` : `
+        <div class="vision-profile-summary" aria-label="已保存的视力档案">
+          <article><span>左眼</span><strong>${formatVisionDegree(values.leftMyopiaDegree)}</strong><small>散光 ${formatVisionDegree(values.leftAstigmatism)}</small></article>
+          <article><span>右眼</span><strong>${formatVisionDegree(values.rightMyopiaDegree)}</strong><small>散光 ${formatVisionDegree(values.rightAstigmatism)}</small></article>
+        </div>
+        <div class="vision-profile-entry-row">
+          <p>${hasSavedValue ? "已保存在当前设备，可随时修改。" : "暂未填写，不影响用眼计时与恢复功能。"}</p>
+          <button type="button" data-vision-profile-action="edit-vision-profile">${hasSavedValue ? "编辑档案" : "填写档案"}</button>
+        </div>
+        ${notice ? `<p class="vision-profile-notice" role="status">${escapeHtml(notice)}</p>` : ""}
+      `}
+    </section>
+  `;
+}
+
+function renderMinePage() {
+  const pageElement = document.querySelector("#page");
+  pageElement.className = "page page--mine";
+  pageElement.innerHTML = `
+    <header class="mine-page-header">
+      <span>我的</span>
+      <h1 id="page-title">个人记录与数据</h1>
+      <p>简单记录，安心保存在当前设备。</p>
+    </header>
+    <div class="mine-page-content">
+      ${renderVisionProfilePanel()}
+      ${renderPwaInstallPanel()}
+      ${renderLocalDataPanel()}
+    </div>
+  `;
+  bindLocalDataActions();
+}
+
 function downloadTextFile(fileName, content) {
   const blob = new Blob([content], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -1472,6 +1662,96 @@ function bindLocalDataActions() {
   const importButton = document.querySelector('[data-local-action="import"]');
   const clearButton = document.querySelector('[data-local-action="clear"]');
   const fileInput = document.querySelector("#backup-file-input");
+  const editVisionProfileButtons = document.querySelectorAll('[data-vision-profile-action="edit-vision-profile"]');
+  const cancelVisionProfileButton = document.querySelector('[data-vision-profile-action="cancel"]');
+  const backVisionProfileButton = document.querySelector('[data-vision-profile-action="back"]');
+  const visionProfileForm = document.querySelector("#vision-profile-form");
+  const pwaInstallButton = document.querySelector("[data-pwa-install-action]");
+
+  const captureVisionProfileDraft = () => {
+    if (!visionProfileForm) return null;
+    const formData = new FormData(visionProfileForm);
+    visionProfileDraft = {
+      leftMyopiaDegree: formData.get("leftMyopiaDegree"),
+      rightMyopiaDegree: formData.get("rightMyopiaDegree"),
+      leftAstigmatism: formData.get("leftAstigmatism"),
+      rightAstigmatism: formData.get("rightAstigmatism"),
+      wearsGlasses: formData.get("wearsGlasses"),
+      lastCheckDate: formData.get("lastCheckDate")
+    };
+    return visionProfileDraft;
+  };
+
+  editVisionProfileButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      visionProfileEditorOpen = true;
+      visionProfileDraft = null;
+      visionProfileNotice = "";
+      visionProfileErrorField = "";
+      renderApp();
+      document.querySelector("#vision-profile-title")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+
+  const closeVisionProfileEditor = () => {
+    visionProfileEditorOpen = false;
+    visionProfileDraft = null;
+    visionProfileNotice = "";
+    visionProfileErrorField = "";
+    renderApp();
+  };
+
+  cancelVisionProfileButton?.addEventListener("click", closeVisionProfileEditor);
+  backVisionProfileButton?.addEventListener("click", closeVisionProfileEditor);
+
+  visionProfileForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    captureVisionProfileDraft();
+    try {
+      saveVisionProfile(visionProfileDraft);
+      visionProfileEditorOpen = false;
+      visionProfileDraft = null;
+      visionProfileErrorField = "";
+      visionProfileNotice = "视力档案已轻轻保存到本机。";
+      renderApp();
+    } catch (error) {
+      visionProfileErrorField = error?.field || "";
+      visionProfileNotice = error instanceof Error ? error.message : "这次没有保存，请检查填写内容。";
+      renderApp({ preserveVisionProfileForm: false });
+    }
+  });
+
+  visionProfileForm?.addEventListener("input", captureVisionProfileDraft);
+  visionProfileForm?.addEventListener("change", captureVisionProfileDraft);
+
+  pwaInstallButton?.addEventListener("click", async () => {
+    const promptEvent = deferredInstallPrompt;
+    if (!promptEvent) {
+      return;
+    }
+
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      deferredInstallPrompt = null;
+      if (choice?.outcome === "accepted") {
+        pwaInstallCompleted = true;
+        pwaInstallNotice = "已添加到桌面，可以从新入口打开瞳心守护。";
+      } else {
+        pwaInstallDismissed = true;
+        pwaInstallNotice = "没关系，需要时仍可从浏览器菜单添加。";
+        try {
+          window.sessionStorage.setItem(PWA_INSTALL_DISMISSED_KEY, "true");
+        } catch {
+          // Session storage is optional; the in-memory dismissal still prevents repeat prompts.
+        }
+      }
+    } catch {
+      deferredInstallPrompt = null;
+      pwaInstallNotice = "这次没有打开安装提示，当前功能仍可正常使用。";
+    }
+    renderApp();
+  });
 
   if (!exportButton || !importButton || !clearButton || !fileInput) {
     return;
@@ -1497,6 +1777,10 @@ function bindLocalDataActions() {
 
     try {
       importLocalRecords(await file.text());
+      visionProfileEditorOpen = false;
+      visionProfileDraft = null;
+      visionProfileNotice = "";
+      visionProfileErrorField = "";
       localDataNotice = "导入完成，本机记录已恢复。";
     } catch {
       localDataNotice = "导入失败，请选择由瞳心守护导出的 JSON 备份。";
@@ -1514,6 +1798,10 @@ function bindLocalDataActions() {
     }
 
     clearLocalRecords();
+    visionProfileEditorOpen = false;
+    visionProfileDraft = null;
+    visionProfileNotice = "";
+    visionProfileErrorField = "";
     localDataNotice = "本机数据已清除，应用已回到初始状态。";
     renderApp();
   });
@@ -1674,6 +1962,7 @@ function renderDataPage() {
 function renderPage(pageId) {
   if (pageId === "data") { renderDataPage(); return; }
   if (pageId === "recovery") { renderRecoveryTab(); return; }
+  if (pageId === "mine") { renderMinePage(); return; }
   const page = PAGES[pageId];
   const homeRecords = pageId === "home" ? loadLocalRecords() : null;
   const homeStatuses = homeRecords ? getHomeIndicatorStatuses(homeRecords, new Date()) : null;
@@ -1727,7 +2016,6 @@ function renderPage(pageId) {
     </section>
 
     ${pageId === "plans" ? renderProtectionPlanPanel() : ""}
-    ${pageId === "mine" ? renderLocalDataPanel() : ""}
   `;
 
   if (pageId === "plans") {
@@ -1736,10 +2024,6 @@ function renderPage(pageId) {
 
   if (pageId === "home") {
     bindEyeUseTimingActions();
-  }
-
-  if (pageId === "mine") {
-    bindLocalDataActions();
   }
 
 }
@@ -1777,10 +2061,14 @@ function renderNavigation(activePageId) {
   });
 }
 
-function renderApp() {
+function renderApp({ preserveVisionProfileForm = true } = {}) {
   const activePageId = getActivePageId();
 
   if (routeOverdueRecoveryReminder()) {
+    return;
+  }
+
+  if (preserveVisionProfileForm && shouldPreserveActiveVisionProfileForm({ activePageId })) {
     return;
   }
 
@@ -1869,10 +2157,39 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
-      if (!routeOverdueRecoveryReminder()) {
+      if (!routeOverdueRecoveryReminder() && shouldRefreshForVisibilityChange()) {
         renderApp();
       }
     }
   });
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    if (pwaInstallDismissed) {
+      return;
+    }
+    deferredInstallPrompt = event;
+    if (getActivePageId() === "mine") {
+      renderApp();
+    }
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    pwaInstallCompleted = true;
+    pwaInstallNotice = "已添加到桌面。";
+    try {
+      window.sessionStorage.removeItem(PWA_INSTALL_DISMISSED_KEY);
+    } catch {
+      // The installed state is also held in memory for this page session.
+    }
+    if (getActivePageId() === "mine") {
+      renderApp();
+    }
+  });
+  const scheduleServiceWorkerRegistration = () => registerServiceWorker();
+  if (document.readyState === "complete") {
+    scheduleServiceWorkerRegistration();
+  } else {
+    window.addEventListener("load", scheduleServiceWorkerRegistration, { once: true });
+  }
   renderApp();
 }

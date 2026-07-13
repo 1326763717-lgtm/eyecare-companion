@@ -34,7 +34,7 @@ assert.equal(initialRecords.eyeUseSessions.length, 0, "initial local state shoul
 assert.equal(initialRecords.recoverySessions.length, 0, "initial local state should start without recovery sessions");
 assert.equal(initialRecords.dailySummaries.length, 0, "initial local state should start without daily summaries");
 assert.equal(initialRecords.mascotState.level, 1, "initial local state should include mascot state");
-assert.equal(initialRecords.visionProfile.wearsGlasses, false, "initial local state should include vision profile fields");
+assert.equal(initialRecords.visionProfile.wearsGlasses, null, "initial local state should keep optional vision profile fields empty");
 assert.ok(storage.getItem(LOCAL_RECORDS_STORAGE_KEY), "loading should create durable local records");
 
 const recordsWithData = saveLocalRecords(

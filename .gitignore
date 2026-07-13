@@ -9,6 +9,13 @@ build/
 .nuxt/
 coverage/
 
+# Browser automation artifacts
+.playwright-cli/
+output/
+
+# Local UI comparison screenshots
+.scratch/tongxin-guardian-pwa-v1/*.png
+
 # Logs
 *.log
 npm-debug.log*

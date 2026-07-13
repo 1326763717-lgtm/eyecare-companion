@@ -67,6 +67,20 @@ export const PROTECTION_PLAN_TEMPLATES = [
 
 const SCENE_TYPES = PROTECTION_PLAN_TEMPLATES.map((template) => template.sceneType);
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATE_INPUT_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+export const VISION_PROFILE_INPUT_RANGES = Object.freeze({
+  myopiaDegree: Object.freeze({ min: 0, max: 2000 }),
+  astigmatism: Object.freeze({ min: 0, max: 1000 })
+});
+
+export class VisionProfileValidationError extends Error {
+  constructor(message, field) {
+    super(message);
+    this.name = "VisionProfileValidationError";
+    this.field = field;
+  }
+}
 
 function getNowIso() {
   return new Date().toISOString();
@@ -104,6 +118,126 @@ function localDateKey(value) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+function normalizeStoredVisionNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function normalizeStoredVisionProfile(value) {
+  const source = asRecord(value);
+  const leftMyopiaDegree = normalizeStoredVisionNumber(source.leftMyopiaDegree);
+  const rightMyopiaDegree = normalizeStoredVisionNumber(source.rightMyopiaDegree);
+  const leftAstigmatism = normalizeStoredVisionNumber(source.leftAstigmatism);
+  const rightAstigmatism = normalizeStoredVisionNumber(source.rightAstigmatism);
+  const lastCheckDate = typeof source.lastCheckDate === "string" && DATE_INPUT_PATTERN.test(source.lastCheckDate)
+    ? source.lastCheckDate
+    : null;
+  const updatedAt = typeof source.updatedAt === "string" ? source.updatedAt : null;
+  const isLegacyFalsePlaceholder = source.wearsGlasses === false &&
+    updatedAt === null &&
+    leftMyopiaDegree === null &&
+    rightMyopiaDegree === null &&
+    leftAstigmatism === null &&
+    rightAstigmatism === null &&
+    lastCheckDate === null;
+
+  return {
+    leftMyopiaDegree,
+    rightMyopiaDegree,
+    leftAstigmatism,
+    rightAstigmatism,
+    wearsGlasses: isLegacyFalsePlaceholder
+      ? null
+      : source.wearsGlasses === true || source.wearsGlasses === false ? source.wearsGlasses : null,
+    lastCheckDate,
+    updatedAt
+  };
+}
+
+function normalizeOptionalDegreeInput(value, { field, label, max, myopia = false }) {
+  if (value === null || value === undefined || value === "" || (typeof value === "string" && value.trim() === "")) return null;
+  const number = Number(value);
+  if (!Number.isInteger(number)) {
+    throw new VisionProfileValidationError(`${label}请输入整数度数。`, field);
+  }
+  if (number < 0 || number > max) {
+    throw new VisionProfileValidationError(`${label}请填写 0–${max} 度之间的整数。`, field);
+  }
+
+  if (number === 0) return 0;
+  return Number(((myopia ? -number : number) / 100).toFixed(2));
+}
+
+function normalizeWearsGlassesInput(value) {
+  if (value === null || value === undefined || value === "") return null;
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  throw new VisionProfileValidationError("请选择是否佩戴眼镜，或保留为未选择。", "wearsGlasses");
+}
+
+function normalizeLastCheckDateInput(value, today) {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string" || !DATE_INPUT_PATTERN.test(value)) {
+    throw new VisionProfileValidationError("最近验光日期请使用有效日期。", "lastCheckDate");
+  }
+
+  const [year, month, day] = value.split("-").map(Number);
+  const candidate = new Date(year, month - 1, day);
+  const isCalendarDate = candidate.getFullYear() === year && candidate.getMonth() === month - 1 && candidate.getDate() === day;
+  if (!isCalendarDate) {
+    throw new VisionProfileValidationError("最近验光日期请使用有效日期。", "lastCheckDate");
+  }
+  if (value > today) {
+    throw new VisionProfileValidationError("最近验光日期不能晚于今天。", "lastCheckDate");
+  }
+  return value;
+}
+
+export function normalizeVisionProfileInput(input = {}, today = localDateKey(new Date())) {
+  const source = asRecord(input);
+  return {
+    leftMyopiaDegree: normalizeOptionalDegreeInput(source.leftMyopiaDegree, {
+      field: "leftMyopiaDegree", label: "左眼近视度数", max: VISION_PROFILE_INPUT_RANGES.myopiaDegree.max, myopia: true
+    }),
+    rightMyopiaDegree: normalizeOptionalDegreeInput(source.rightMyopiaDegree, {
+      field: "rightMyopiaDegree", label: "右眼近视度数", max: VISION_PROFILE_INPUT_RANGES.myopiaDegree.max, myopia: true
+    }),
+    leftAstigmatism: normalizeOptionalDegreeInput(source.leftAstigmatism, {
+      field: "leftAstigmatism", label: "左眼散光度数", max: VISION_PROFILE_INPUT_RANGES.astigmatism.max
+    }),
+    rightAstigmatism: normalizeOptionalDegreeInput(source.rightAstigmatism, {
+      field: "rightAstigmatism", label: "右眼散光度数", max: VISION_PROFILE_INPUT_RANGES.astigmatism.max
+    }),
+    wearsGlasses: normalizeWearsGlassesInput(source.wearsGlasses),
+    lastCheckDate: normalizeLastCheckDateInput(source.lastCheckDate, today)
+  };
+}
+
+function storedMyopiaToInputDegree(value) {
+  if (value === null) return "";
+  if (value > 20) return String(value);
+  return String(Math.round(Math.abs(value) * 100));
+}
+
+function storedAstigmatismToInputDegree(value) {
+  if (value === null) return "";
+  if (Math.abs(value) > 10) return String(value);
+  return String(Math.round(Math.abs(value) * 100));
+}
+
+export function visionProfileToFormValues(value) {
+  const profile = normalizeStoredVisionProfile(value);
+  return {
+    leftMyopiaDegree: storedMyopiaToInputDegree(profile.leftMyopiaDegree),
+    rightMyopiaDegree: storedMyopiaToInputDegree(profile.rightMyopiaDegree),
+    leftAstigmatism: storedAstigmatismToInputDegree(profile.leftAstigmatism),
+    rightAstigmatism: storedAstigmatismToInputDegree(profile.rightAstigmatism),
+    wearsGlasses: profile.wearsGlasses === null ? "" : String(profile.wearsGlasses),
+    lastCheckDate: profile.lastCheckDate || ""
+  };
 }
 
 function getRecoveryRewardPoints(session) {
@@ -830,7 +964,7 @@ export function createInitialLocalRecords(now = getNowIso()) {
       rightMyopiaDegree: null,
       leftAstigmatism: null,
       rightAstigmatism: null,
-      wearsGlasses: false,
+      wearsGlasses: null,
       lastCheckDate: null,
       updatedAt: null
     }
@@ -841,7 +975,6 @@ export function normalizeLocalRecords(value, now = getNowIso()) {
   const source = asRecord(value);
   const initial = createInitialLocalRecords(now);
   const mascotState = asRecord(source.mascotState);
-  const visionProfile = asRecord(source.visionProfile);
 
   return {
     ...initial,
@@ -857,10 +990,7 @@ export function normalizeLocalRecords(value, now = getNowIso()) {
       ...mascotState,
       badges: asArray(mascotState.badges)
     },
-    visionProfile: {
-      ...initial.visionProfile,
-      ...visionProfile
-    }
+    visionProfile: normalizeStoredVisionProfile(source.visionProfile)
   };
 }
 
@@ -939,6 +1069,20 @@ export function clearLocalRecords(storage = getBrowserStorage()) {
   return createInitialLocalRecords();
 }
 
+export function saveVisionProfile(
+  input,
+  storage = getBrowserStorage(),
+  now = getNowIso(),
+  today = localDateKey(new Date())
+) {
+  const records = loadLocalRecords(storage);
+  const visionProfile = {
+    ...normalizeVisionProfileInput(input, today),
+    updatedAt: now
+  };
+  return saveLocalRecords({ ...records, visionProfile }, storage);
+}
+
 export function saveProtectionPlan(input, storage = getBrowserStorage(), now = getNowIso()) {
   const records = loadLocalRecords(storage);
   const existingPlan = records.protectionPlans.find((plan) => plan.id === input.id);
@@ -988,6 +1132,7 @@ export function formatLocalDataSummary(records = loadLocalRecords()) {
       records.visionProfile.rightMyopiaDegree !== null ||
       records.visionProfile.leftAstigmatism !== null ||
       records.visionProfile.rightAstigmatism !== null ||
+      records.visionProfile.wearsGlasses !== null ||
       Boolean(records.visionProfile.lastCheckDate)
   };
 }
