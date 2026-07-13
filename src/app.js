@@ -2,6 +2,7 @@ import {
   advanceOffScreenRecoveryState,
   clearLocalRecords,
   completeOffScreenRecovery,
+  completeGuidedRecovery,
   createOffScreenRecoveryState,
   createProtectionPlanDraft,
   DEFAULT_REMINDER_INTERVAL_MINUTES,
@@ -10,11 +11,13 @@ import {
   deleteProtectionPlan,
   endEyeUseSession,
   exitOffScreenRecovery,
+  exitGuidedRecovery,
   exportLocalRecords,
   formatLocalDataSummary,
   getActiveProtectionPlanContext,
   getEyeUseSessionTiming,
   getOffScreenRecoveryTiming,
+  getGuidedRecoveryTiming,
   getRecoveryReminderState,
   importLocalRecords,
   loadLocalRecords,
@@ -27,6 +30,11 @@ import {
   startEyeUseSession,
   toggleProtectionPlan
 } from "./localData.js";
+import {
+  RECOVERY_METHOD_TYPES,
+  recommendRecoveryMethods,
+  startRecoveryMethod
+} from "./recoveryMethods.js";
 
 export const NAV_ITEMS = [
   { id: "home", label: "首页", icon: "home" },
@@ -184,6 +192,13 @@ const iconPaths = {
     "M8.8 12c1.4.1 2.5.8 3.2 2 .7-1.2 1.8-1.9 3.2-2",
     "M12 14v2.2"
   ],
+  coffee: [
+    "M5 9h11v4.5a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 5 13.5V9Z",
+    "M16 10h1.5a2.5 2.5 0 0 1 0 5H16",
+    "M9 6.5c0-1 1-1.2 1-2.2"
+  ],
+  cloud: ["M6.2 16.9h11.1a3.25 3.25 0 0 0 .35-6.48A5.25 5.25 0 0 0 7.7 11.8a2.7 2.7 0 0 0-1.5 5.1Z"],
+  arrowRight: ["M5 12h13", "m14 7 5 5-5 5"],
   warning: ["M12 4 21 20H3L12 4Z", "M12 9v5", "M12 17h.01"],
   clock: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M12 7v5l3 2"],
   spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"],
@@ -228,7 +243,7 @@ function escapeHtml(value) {
 
 function getActivePageId() {
   const requestedPage = window.location.hash.replace("#", "");
-  return ["focus", "off-screen-recovery", "recovery-complete", "recovery-incomplete"].includes(requestedPage) ||
+  return ["focus", "off-screen-recovery", "guided-recovery", "guided-recovery-complete", "guided-recovery-incomplete", "recovery-complete", "recovery-incomplete"].includes(requestedPage) ||
     NAV_ITEMS.some((item) => item.id === requestedPage)
     ? requestedPage
     : "home";
@@ -331,8 +346,31 @@ function saveActiveRecoveryState(state) {
   }
 }
 
-let activeOffScreenRecovery = typeof window === "undefined" ? null : loadActiveRecoveryState();
+const restoredRecoveryState = typeof window === "undefined" ? null : loadActiveRecoveryState();
+let activeOffScreenRecovery = restoredRecoveryState?.type === RECOVERY_METHOD_TYPES.OFF_SCREEN ? restoredRecoveryState : null;
 let recoveryExitConfirmationVisible = false;
+let activeGuidedRecovery = restoredRecoveryState && restoredRecoveryState.type !== RECOVERY_METHOD_TYPES.OFF_SCREEN
+  ? restoredRecoveryState
+  : null;
+
+export function launchRecoveryMethod(type, { origin = "active", returnTo = "recovery" } = {}) {
+  const activeSession = getActiveEyeUseSession(loadLocalRecords());
+  const launch = startRecoveryMethod(type, {
+    origin,
+    returnTo,
+    eyeUseSessionId: activeSession?.id || null
+  });
+  if (launch.launchTarget === "off-screen-recovery") {
+    activeOffScreenRecovery = launch.state;
+    saveActiveRecoveryState(activeOffScreenRecovery);
+  } else {
+    activeGuidedRecovery = launch.state;
+    saveActiveRecoveryState(activeGuidedRecovery);
+  }
+  window.location.hash = launch.launchTarget;
+  return launch;
+}
+
 
 export function startOffScreenRecovery({ eyeUseSessionId = null, returnTo = "home" } = {}) {
   activeOffScreenRecovery = createOffScreenRecoveryState({ eyeUseSessionId, returnTo });
@@ -963,6 +1001,108 @@ function renderRecoveryIncompletePage() {
   });
 }
 
+function renderGuidedRecoveryPage() {
+  if (!activeGuidedRecovery) { window.location.hash = "recovery"; return; }
+  const methodName = activeGuidedRecovery.type === RECOVERY_METHOD_TYPES.BREATHING ? "呼吸放松" : "眼动引导";
+  const timing = getGuidedRecoveryTiming(activeGuidedRecovery);
+  const isBreathing = activeGuidedRecovery.type === RECOVERY_METHOD_TYPES.BREATHING;
+  const pageElement = document.querySelector("#page");
+  pageElement.className = "page page--guided-recovery";
+  pageElement.innerHTML = `
+    <section class="guided-recovery" aria-labelledby="guided-title">
+      <p class="guided-kicker">${methodName}</p>
+      <h1 id="guided-title">${isBreathing ? "慢慢吸气，再轻轻呼出" : "让视线按舒适节奏移动"}</h1>
+      <p>${isBreathing ? "不用追赶节奏，觉得舒服就好。" : "先看左侧，再看右侧，然后望向稍远处。"}</p>
+      <div class="guided-cue" aria-live="polite">
+        <strong data-guided-remaining>${timing.remainingSeconds}</strong><span>秒</span>
+        <small>${timing.canConfirm ? "可以轻轻确认了" : "不需要持续盯着屏幕"}</small>
+      </div>
+      <button class="eye-use-primary" type="button" data-complete-guided ${timing.canConfirm ? "" : "disabled"}>我完成了</button>
+      <button class="guided-exit" type="button" data-exit-guided>退出</button>
+    </section>`;
+  document.querySelector("[data-complete-guided]")?.addEventListener("click", () => {
+    const result = completeGuidedRecovery(activeGuidedRecovery);
+    if (!result.recoverySession) return;
+    activeGuidedRecovery = result.recoveryState;
+    saveActiveRecoveryState(activeGuidedRecovery);
+    window.location.hash = "guided-recovery-complete";
+  });
+  document.querySelector("[data-exit-guided]")?.addEventListener("click", () => {
+    const result = exitGuidedRecovery(activeGuidedRecovery);
+    activeGuidedRecovery = result.recoveryState;
+    saveActiveRecoveryState(activeGuidedRecovery);
+    window.location.hash = "guided-recovery-incomplete";
+  });
+}
+
+function renderGuidedRecoveryResult(completed) {
+  const state = activeGuidedRecovery;
+  if (!state) { window.location.hash = "recovery"; return; }
+  const pageElement = document.querySelector("#page");
+  pageElement.className = `page page--guided-result`;
+  pageElement.innerHTML = `
+    <section class="guided-result">
+      <p>${completed ? "这次短恢复完成了" : "未完成恢复已保存到本机记录"}</p>
+      <h1>${completed ? "给自己留出了一小段舒缓时间。" : "没关系，想继续时再回来。"}</h1>
+      <p>${completed ? "主动恢复只保留轻量反馈，不鼓励重复刷取。" : "中途退出不会获得完整奖励。"}</p>
+      <button class="eye-use-primary" type="button" data-leave-guided>${state.eyeUseSessionId ? "返回低干扰专注页" : "返回恢复页"}</button>
+    </section>`;
+  document.querySelector("[data-leave-guided]")?.addEventListener("click", () => {
+    const target = state.eyeUseSessionId ? "focus" : state.returnTo;
+    activeGuidedRecovery = null;
+    saveActiveRecoveryState(null);
+    window.location.hash = target;
+  });
+}
+
+function renderRecoveryTab() {
+  const records = loadLocalRecords();
+  const activeSession = getActiveEyeUseSession(records);
+  const methods = recommendRecoveryMethods({ sceneType: activeSession?.sceneType, hour: new Date().getHours() });
+  const [recommended, ...secondary] = methods;
+  const isOffScreenRecommended = recommended.type === RECOVERY_METHOD_TYPES.OFF_SCREEN;
+  const recommendedTitle = isOffScreenRecommended ? "望向远处" : recommended.type === RECOVERY_METHOD_TYPES.BREATHING ? "慢慢呼吸" : "轻轻移动视线";
+  const recommendedSubtitle = isOffScreenRecommended ? "让屏幕安静一会儿" : recommended.type === RECOVERY_METHOD_TYPES.BREATHING ? "给自己一点低刺激时间" : "按舒适节奏完成短引导";
+  const recoveryMethodIcon = (method) => method.type === RECOVERY_METHOD_TYPES.OFF_SCREEN
+    ? "leaf"
+    : method.type === RECOVERY_METHOD_TYPES.BREATHING ? "cloud" : "coffee";
+  const pageElement = document.querySelector("#page");
+  pageElement.className = "page page--recovery";
+  pageElement.innerHTML = `
+    <header class="recovery-tab-header"><p>恢复</p><h1>现在适合哪种短恢复？</h1><span>按当前场景轻量排序，你也可以主动选择。</span></header>
+    <section class="recovery-recommended recovery-recommended--${isOffScreenRecommended ? "horizon" : "calm"}" aria-labelledby="recommended-title">
+      <div class="recovery-recommended-main">
+        <div class="recovery-recommended-copy">
+          <h2 id="recommended-title">${recommendedTitle}</h2>
+          <strong>${recommendedSubtitle}</strong>
+        </div>
+        <div class="recovery-view" aria-hidden="true">
+          <span class="recovery-view-sun"></span>
+          <span class="recovery-view-horizon"></span>
+          <span class="recovery-view-land recovery-view-land--back"></span>
+          <span class="recovery-view-land recovery-view-land--front"></span>
+          ${isOffScreenRecommended ? renderIcon("horizon", "recovery-view-icon") : renderIcon("cloud", "recovery-view-icon")}
+        </div>
+      </div>
+      <button class="recovery-start-button" type="button" data-recovery-method="${recommended.type}">
+        <span class="recovery-start-glyph" aria-hidden="true">${renderIcon("spark", "recovery-start-icon")}</span>
+        <span class="recovery-start-label"><span>开始</span><span>${recommended.name}</span></span>
+      </button>
+    </section>
+    <section class="recovery-options" aria-label="其他恢复方式"><h2>其他温和选择</h2>
+      ${secondary.map((method) => `<button class="recovery-option-card recovery-option-card--${method.type === RECOVERY_METHOD_TYPES.BREATHING ? "breathing" : "movement"}" type="button" data-recovery-method="${method.type}">
+        <span class="recovery-method-orb">${renderIcon(recoveryMethodIcon(method), "recovery-method-icon")}</span>
+        <span class="recovery-option-copy"><strong>${method.name}</strong><span>${method.description}</span><small>${method.recommendationLabel}</small></span>
+        <span class="recovery-option-arrow" aria-hidden="true">${renderIcon("arrowRight", "recovery-option-arrow-icon")}</span>
+      </button>`).join("")}
+    </section>
+    <p class="recovery-boundary">恢复建议来自用眼场景与时间段的本机规则，不读取屏幕时间、摄像头或传感器。</p>`;
+  document.querySelectorAll("[data-recovery-method]").forEach((button) => button.addEventListener("click", () => {
+    launchRecoveryMethod(button.dataset.recoveryMethod, { origin: "active", returnTo: "recovery" });
+  }));
+}
+
+
 function refreshFocusTiming() {
   const activeSession = getActiveEyeUseSession(loadLocalRecords());
   const elapsedElement = document.querySelector("[data-focus-elapsed]");
@@ -1244,6 +1384,7 @@ function bindLocalDataActions() {
 }
 
 function renderPage(pageId) {
+  if (pageId === "recovery") { renderRecoveryTab(); return; }
   const page = PAGES[pageId];
   const pageElement = document.querySelector("#page");
   pageElement.className = `page page--${pageId}`;
@@ -1307,7 +1448,7 @@ function renderPage(pageId) {
 
 function renderNavigation(activePageId) {
   const nav = document.querySelector("#bottom-nav");
-  const isImmersivePage = ["focus", "off-screen-recovery", "recovery-complete", "recovery-incomplete"].includes(activePageId);
+  const isImmersivePage = ["focus", "off-screen-recovery", "guided-recovery", "guided-recovery-complete", "guided-recovery-incomplete", "recovery-complete", "recovery-incomplete"].includes(activePageId);
   nav.hidden = isImmersivePage;
   if (isImmersivePage) {
     nav.innerHTML = "";
@@ -1358,6 +1499,12 @@ function renderApp() {
     renderFocusPage();
   } else if (activePageId === "off-screen-recovery") {
     renderOffScreenRecoveryPage();
+  } else if (activePageId === "guided-recovery") {
+    renderGuidedRecoveryPage();
+  } else if (activePageId === "guided-recovery-complete") {
+    renderGuidedRecoveryResult(true);
+  } else if (activePageId === "guided-recovery-incomplete") {
+    renderGuidedRecoveryResult(false);
   } else if (activePageId === "recovery-complete") {
     renderRecoveryCompletePage();
   } else if (activePageId === "recovery-incomplete") {
@@ -1379,6 +1526,9 @@ function renderApp() {
   if (activePageId === "off-screen-recovery") {
     recoveryRefreshTimer = window.setInterval(refreshOffScreenRecovery, 1_000);
   }
+  if (activePageId === "guided-recovery") {
+    recoveryRefreshTimer = window.setInterval(renderGuidedRecoveryPage, 1_000);
+  }
 }
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
@@ -1396,6 +1546,18 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
       recoveryExitConfirmationVisible = false;
       previousPageId = "recovery-incomplete";
       window.location.hash = "recovery-incomplete";
+      return;
+    }
+    if (
+      previousPageId === "guided-recovery" &&
+      nextPageId !== "guided-recovery" &&
+      activeGuidedRecovery?.status === "guidance"
+    ) {
+      const result = exitGuidedRecovery(activeGuidedRecovery);
+      activeGuidedRecovery = result.recoveryState;
+      saveActiveRecoveryState(activeGuidedRecovery);
+      previousPageId = "guided-recovery-incomplete";
+      window.location.hash = "guided-recovery-incomplete";
       return;
     }
     previousPageId = nextPageId;

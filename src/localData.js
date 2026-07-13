@@ -9,6 +9,10 @@ export const DEFAULT_PLAN_WEEKDAYS = [1, 2, 3, 4, 5];
 export const OFF_SCREEN_RECOVERY_TYPE = "off-screen-30";
 export const OFF_SCREEN_RECOVERY_DURATION_SECONDS = 30;
 export const RECOVERY_EXIT_REASON_USER_EXIT = "user_exit";
+export const GUIDED_RECOVERY_DURATIONS = Object.freeze({
+  "breathing-relaxation": 60,
+  "eye-movement-guidance": 45
+});
 
 export const PROTECTION_PLAN_TEMPLATES = [
   {
@@ -87,6 +91,16 @@ function createId(prefix) {
 
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
+
+function getActiveRecoveryRewardLevel(records, recoveryState, now) {
+  if (recoveryState.origin !== "active") return "full";
+  const repeatWindowStart = Date.parse(now) - 5 * 60 * 1000;
+  const hasRecentActiveCompletion = records.recoverySessions.some(
+    (session) => session.completed && session.rewardLevel === "small" && Date.parse(session.endTime) >= repeatWindowStart
+  );
+  return hasRecentActiveCompletion ? "none" : "small";
+}
+
 
 function normalizeSceneType(sceneType) {
   return SCENE_TYPES.includes(sceneType) ? sceneType : "custom";
@@ -331,12 +345,95 @@ export function createOffScreenRecoveryState(input = {}, now = getNowIso()) {
     type: OFF_SCREEN_RECOVERY_TYPE,
     eyeUseSessionId: typeof input.eyeUseSessionId === "string" && input.eyeUseSessionId ? input.eyeUseSessionId : null,
     returnTo: input.returnTo === "recovery" ? "recovery" : input.eyeUseSessionId ? "focus" : "home",
+    origin: input.origin === "active" ? "active" : "reminder",
     startTime: now,
     status: "countdown",
     completedRecoverySessionId: null,
     incompleteRecoverySessionId: null
   };
 }
+
+export function createGuidedRecoveryState(input = {}, now = getNowIso()) {
+  const durationSeconds = GUIDED_RECOVERY_DURATIONS[input.type];
+  if (!durationSeconds) throw new RangeError(`Unsupported guided recovery type: ${input.type}`);
+  return {
+    id: createId("recovery-flow"),
+    type: input.type,
+    eyeUseSessionId: typeof input.eyeUseSessionId === "string" && input.eyeUseSessionId ? input.eyeUseSessionId : null,
+    returnTo: input.returnTo === "focus" ? "focus" : "recovery",
+    origin: input.origin === "reminder" ? "reminder" : "active",
+    startTime: now,
+    durationSeconds,
+    status: "guidance",
+    completedRecoverySessionId: null,
+    incompleteRecoverySessionId: null
+  };
+}
+
+export function getGuidedRecoveryTiming(recoveryState, now = getNowIso()) {
+  const elapsed = Math.max(0, Math.floor((Date.parse(now) - Date.parse(recoveryState?.startTime)) / 1000));
+  const durationSeconds = GUIDED_RECOVERY_DURATIONS[recoveryState?.type] || 0;
+  return {
+    elapsedSeconds: Number.isFinite(elapsed) ? elapsed : 0,
+    remainingSeconds: Math.max(0, durationSeconds - elapsed),
+    canConfirm: durationSeconds > 0 && elapsed >= durationSeconds
+  };
+}
+
+function finishGuidedRecovery(recoveryState, completed, storage, now, exitReason = null) {
+  const records = loadLocalRecords(storage);
+  if (!recoveryState?.id || !GUIDED_RECOVERY_DURATIONS[recoveryState.type]) {
+    return { records, recoveryState, recoverySession: null };
+  }
+  const existing = records.recoverySessions.find((session) => session.flowId === recoveryState.id);
+  if (existing) return { records, recoveryState, recoverySession: existing };
+  const timing = getGuidedRecoveryTiming(recoveryState, now);
+  if (completed && !timing.canConfirm) return { records, recoveryState, recoverySession: null };
+  const linked = records.eyeUseSessions.find(
+    (session) => session.id === recoveryState.eyeUseSessionId && session.endTime === null
+  );
+  const rewardLevel = completed ? getActiveRecoveryRewardLevel(records, recoveryState, now) : "none";
+  const rewardGranted = rewardLevel === "full";
+  const recoverySession = {
+    id: createId("recovery"), flowId: recoveryState.id, eyeUseSessionId: linked?.id || null,
+    type: recoveryState.type, startTime: recoveryState.startTime, endTime: now,
+    durationSeconds: completed ? recoveryState.durationSeconds : timing.elapsedSeconds,
+    completed, exitReason: completed ? null : exitReason || RECOVERY_EXIT_REASON_USER_EXIT,
+    rewardGranted, rewardLevel, createdAt: now
+  };
+  const eyeUseSessions = completed
+    ? records.eyeUseSessions.map((session) => session.id === linked?.id
+      ? {
+          ...session,
+          completedRecoveryCount: (Number(session.completedRecoveryCount) || 0) + 1,
+          recoveryCadenceStartedAt: now
+        }
+      : session)
+    : records.eyeUseSessions;
+  const saved = saveLocalRecords(
+    { ...records, eyeUseSessions, recoverySessions: [...records.recoverySessions, recoverySession] },
+    storage
+  );
+  return {
+    records: saved,
+    recoveryState: {
+      ...recoveryState,
+      status: completed ? "completed" : "exited",
+      completedRecoverySessionId: completed ? recoverySession.id : null,
+      incompleteRecoverySessionId: completed ? null : recoverySession.id
+    },
+    recoverySession
+  };
+}
+
+export function completeGuidedRecovery(recoveryState, storage = getBrowserStorage(), now = getNowIso()) {
+  return finishGuidedRecovery(recoveryState, true, storage, now);
+}
+
+export function exitGuidedRecovery(recoveryState, storage = getBrowserStorage(), now = getNowIso(), exitReason) {
+  return finishGuidedRecovery(recoveryState, false, storage, now, exitReason);
+}
+
 
 export function getOffScreenRecoveryTiming(recoveryState, now = getNowIso()) {
   const elapsedMilliseconds = Date.parse(now) - Date.parse(recoveryState?.startTime);
@@ -383,6 +480,7 @@ export function completeOffScreenRecovery(recoveryState, storage = getBrowserSto
   const activeEyeUseSession = records.eyeUseSessions.find(
     (session) => session.id === recoveryState.eyeUseSessionId && session.endTime === null
   );
+  const rewardLevel = getActiveRecoveryRewardLevel(records, recoveryState, now);
   const recoverySession = {
     id: createId("recovery"),
     flowId: recoveryState.id,
@@ -393,7 +491,8 @@ export function completeOffScreenRecovery(recoveryState, storage = getBrowserSto
     durationSeconds: OFF_SCREEN_RECOVERY_DURATION_SECONDS,
     completed: true,
     exitReason: null,
-    rewardGranted: true,
+    rewardGranted: rewardLevel === "full",
+    rewardLevel,
     createdAt: now
   };
   const eyeUseSessions = records.eyeUseSessions.map((session) =>
@@ -456,6 +555,7 @@ export function exitOffScreenRecovery(
     completed: false,
     exitReason,
     rewardGranted: false,
+    rewardLevel: "none",
     createdAt: now
   };
   const savedRecords = saveLocalRecords(
