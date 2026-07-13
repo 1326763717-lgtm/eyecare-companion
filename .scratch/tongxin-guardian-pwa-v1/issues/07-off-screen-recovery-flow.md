@@ -8,13 +8,16 @@ Status: ready-for-agent
 
 ## What to build
 
-Implement the primary recovery path: 30 秒离屏远眺. From a reminder, users should start a short recovery countdown, be encouraged to look away from the screen, then confirm completion before the session is recorded.
+Implement the reusable primary recovery path: 30 秒离屏恢复. The flow begins only after the user explicitly selects 30 秒离屏恢复 from a 恢复方式选择页 or the bottom-navigation 恢复 page. Users then start a short recovery countdown, are encouraged to look away from the screen, and confirm completion before the session is recorded.
 
 After confirmation, show a light completion feedback page and let the user continue the active eye-use session.
 
+This issue does not own reminder timing, the low-distraction 恢复方式选择页, recovery-method recommendation ordering, or the bottom-navigation 恢复 page.
+
 ## Acceptance criteria
 
-- [ ] Users can start 30 秒离屏恢复 from the reminder prompt.
+- [ ] The reusable 30 秒离屏恢复 flow can be started after an explicit method selection from either the reminder flow or the 恢复 tab.
+- [ ] Entering this flow never happens automatically when a reminder is shown.
 - [ ] Recovery page shows a clear 30-second countdown.
 - [ ] Recovery page copy encourages looking away from the screen.
 - [ ] Recovery page avoids interactions that encourage staring at the screen.
@@ -26,5 +29,4 @@ After confirmation, show a light completion feedback page and let the user conti
 
 ## Blocked by
 
-- `06-in-app-recovery-reminder.md`
-
+- `05-low-distraction-focus-page.md`

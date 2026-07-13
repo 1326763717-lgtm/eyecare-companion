@@ -24,6 +24,7 @@ import {
   PROTECTION_PLAN_TEMPLATES,
   REMINDER_INTERVAL_OPTIONS,
   pauseEyeUseSession,
+  postponeRecoveryReminder,
   resumeEyeUseSession,
   recordRecoveryReminderShown,
   saveProtectionPlan,
@@ -35,6 +36,12 @@ import {
   recommendRecoveryMethods,
   startRecoveryMethod
 } from "./recoveryMethods.js";
+import {
+  buildSevenDayTrend,
+  calculateDailyEyeUseMetrics,
+  getHomeIndicatorStatuses,
+  getTrendConclusion
+} from "./eyeUseMetrics.js";
 
 export const NAV_ITEMS = [
   { id: "home", label: "首页", icon: "home" },
@@ -58,8 +65,8 @@ export const PAGES = {
     mood: "眼睛有点累了，适合做一次短短的离屏恢复。",
     mascot: "tired",
     metrics: [
-      { label: "用眼负荷", value: "68", status: "偏高", icon: "eye", tone: "green" },
-      { label: "恢复节奏", value: "23", status: "待恢复", icon: "bubble", tone: "blue" }
+      { label: "用眼负荷", value: "暂无记录", icon: "pulse", tone: "green", displayMode: "status" },
+      { label: "恢复节奏", value: "0", inlineUnit: "次", icon: "coffee", tone: "blue", displayMode: "count" }
     ],
     alert: {
       title: "该离屏恢复了",
@@ -127,8 +134,8 @@ export const PAGES = {
     mood: "这里展示行为估算，不代表医学检测结果",
     mascot: "calm",
     metrics: [
-      { label: "用眼负荷", value: "待", status: "记录", icon: "bars", tone: "green" },
-      { label: "恢复节奏", value: "待", status: "记录", icon: "bubble", tone: "blue" }
+      { label: "用眼负荷", value: "待", status: "记录", icon: "pulse", tone: "green" },
+      { label: "恢复节奏", value: "待", status: "记录", icon: "coffee", tone: "blue" }
     ],
     alert: {
       title: "指标用于习惯提醒",
@@ -192,16 +199,19 @@ const iconPaths = {
     "M8.8 12c1.4.1 2.5.8 3.2 2 .7-1.2 1.8-1.9 3.2-2",
     "M12 14v2.2"
   ],
+  pulse: ["M3.5 12h4l2-4.5 3.2 9 3-6.5 1.8 2H21"],
   coffee: [
     "M5 9h11v4.5a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 5 13.5V9Z",
     "M16 10h1.5a2.5 2.5 0 0 1 0 5H16",
     "M9 6.5c0-1 1-1.2 1-2.2"
   ],
-  cloud: ["M6.2 16.9h11.1a3.25 3.25 0 0 0 .35-6.48A5.25 5.25 0 0 0 7.7 11.8a2.7 2.7 0 0 0-1.5 5.1Z"],
-  arrowRight: ["M5 12h13", "m14 7 5 5-5 5"],
   warning: ["M12 4 21 20H3L12 4Z", "M12 9v5", "M12 17h.01"],
   clock: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M12 7v5l3 2"],
   spark: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"],
+  recoveryLeaf: ["M18.6 4.4c-6.4.8-10.3 4.4-11.7 10.8", "M18.6 4.4c.5 6.6-3 10.6-9.4 10.8", "M7.2 16.8c2.3-1.7 4.4-4.2 6.3-7.4"],
+  cloud: ["M6.2 16.9h11.1a3.25 3.25 0 0 0 .35-6.48A5.25 5.25 0 0 0 7.7 11.8a2.7 2.7 0 0 0-1.5 5.1Z"],
+  arrowRight: ["M5 12h13", "m14 7 5 5-5 5"],
+  grass: ["M5.5 18.5c.4-3.7 1.8-6.3 4.2-7.7", "M10.7 18.5c0-4 1.2-7 3.6-9", "M15.7 18.5c.1-2.6 1-4.6 2.8-6.1", "M4 19h16"],
   download: ["M12 4v10", "M8 10l4 4 4-4", "M5 20h14"],
   upload: ["M12 20V10", "M8 14l4-4 4 4", "M5 4h14"],
   trash: ["M5 7h14", "M9 7V5h6v2", "M8 10v9", "M16 10v9", "M6 7l1 13h10l1-13"]
@@ -243,23 +253,34 @@ function escapeHtml(value) {
 
 function getActivePageId() {
   const requestedPage = window.location.hash.replace("#", "");
-  return ["focus", "off-screen-recovery", "guided-recovery", "guided-recovery-complete", "guided-recovery-incomplete", "recovery-complete", "recovery-incomplete"].includes(requestedPage) ||
+  return ["focus", "recovery-method-selection", "off-screen-recovery", "guided-recovery", "guided-recovery-complete", "guided-recovery-incomplete", "recovery-complete", "recovery-incomplete"].includes(requestedPage) ||
     NAV_ITEMS.some((item) => item.id === requestedPage)
     ? requestedPage
     : "home";
 }
 
-function renderMetricCard(metric) {
-  const metricValue = String(metric.value)
-    .split("")
-    .map((character) => `<i>${character}</i>`)
-    .join("");
+export function renderMetricCard(metric) {
+  const isStatusValue = metric.displayMode === "status";
+  const metricValue = isStatusValue
+    ? escapeHtml(metric.value)
+    : String(metric.value)
+        .split("")
+        .map((character) => `<i>${escapeHtml(character)}</i>`)
+        .join("");
+  const valueClasses = [
+    "metric-value",
+    metric.inlineUnit ? "metric-value--inline-unit" : "",
+    isStatusValue ? "metric-value--status" : "",
+    metric.displayMode === "count" ? "metric-value--count" : ""
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return `
     <article class="metric-card metric-card--${metric.tone}">
       <div class="metric-orb">${renderIcon(metric.icon, "metric-icon")}</div>
       <span>${metric.label}</span>
-      <div class="metric-value ${metric.inlineUnit ? "metric-value--inline-unit" : ""}" aria-label="${metric.value}${metric.inlineUnit || ""}">
+      <div class="${valueClasses}" aria-label="${escapeHtml(`${metric.value}${metric.inlineUnit || ""}`)}">
         ${metricValue}${metric.inlineUnit ? `<b class="metric-unit">${metric.inlineUnit}</b>` : ""}
       </div>
       ${metric.status ? `<small>${metric.status}</small>` : ""}
@@ -370,7 +391,6 @@ export function launchRecoveryMethod(type, { origin = "active", returnTo = "reco
   window.location.hash = launch.launchTarget;
   return launch;
 }
-
 
 export function startOffScreenRecovery({ eyeUseSessionId = null, returnTo = "home" } = {}) {
   activeOffScreenRecovery = createOffScreenRecoveryState({ eyeUseSessionId, returnTo });
@@ -745,16 +765,6 @@ function renderFocusPage() {
 
   const timing = getEyeUseSessionTiming(activeSession);
   const minutesUntilRecovery = Math.ceil(timing.secondsUntilRecovery / 60);
-  const reminderState = getRecoveryReminderState(activeSession, records.reminderEvents);
-
-  if (reminderState.shouldShow) {
-    activeRecoveryReminder = {
-      eyeUseSessionId: activeSession.id,
-      reminderNumber: reminderState.reminderNumber
-    };
-    recordRecoveryReminderShown(activeSession.id, reminderState.reminderNumber);
-  }
-
   pageElement.className = "page page--focus";
   pageElement.innerHTML = `
     <section class="focus-content" aria-labelledby="focus-title">
@@ -774,32 +784,6 @@ function renderFocusPage() {
         <button class="focus-button" type="button" data-focus-end>结束</button>
       </div>
     </section>
-    ${
-      activeRecoveryReminder?.eyeUseSessionId === activeSession.id
-        ? `
-          <section class="recovery-reminder" role="dialog" aria-modal="true" aria-labelledby="recovery-reminder-title">
-            <div class="recovery-reminder-card">
-              <span class="recovery-reminder-icon">${renderIcon("leaf", "recovery-reminder-symbol")}</span>
-              <p class="recovery-reminder-kicker">到短恢复时间了</p>
-              <h2 id="recovery-reminder-title">
-                该让眼睛离开屏幕 <span class="recovery-reminder-duration"><b>30</b><span>秒</span></span>了
-              </h2>
-              <p>你已经连续近距离用眼一段时间。我们做一次很短的离屏恢复吧。</p>
-              <button class="recovery-reminder-primary" type="button" data-start-recovery>
-                <span class="recovery-reminder-button-icon">${renderIcon("spark", "recovery-reminder-button-symbol")}</span>
-                <span class="recovery-reminder-button-label">
-                  <span>开始</span><span class="recovery-reminder-duration"><b>30</b><span>秒</span></span><span>离屏恢复</span>
-                </span>
-                <span class="recovery-reminder-button-arrow" aria-hidden="true">→</span>
-              </button>
-              <button class="recovery-reminder-later" type="button" data-dismiss-recovery>
-                <span>稍后再说</span>
-              </button>
-            </div>
-          </section>
-        `
-        : ""
-    }
   `;
 
   document.querySelector("[data-focus-pause]")?.addEventListener("click", () => {
@@ -816,14 +800,69 @@ function renderFocusPage() {
     window.location.hash = "home";
   });
 
-  document.querySelector("[data-start-recovery]")?.addEventListener("click", () => {
-    activeRecoveryReminder = null;
-    startOffScreenRecovery({ eyeUseSessionId: activeSession.id, returnTo: "focus" });
-  });
+}
 
-  document.querySelector("[data-dismiss-recovery]")?.addEventListener("click", () => {
+function renderRecoveryMethodSelectionPage() {
+  const records = loadLocalRecords();
+  const activeSession = getActiveEyeUseSession(records);
+
+  if (!activeSession || activeRecoveryReminder?.eyeUseSessionId !== activeSession.id) {
     activeRecoveryReminder = null;
-    renderApp();
+    window.location.hash = activeSession ? "focus" : "home";
+    return;
+  }
+
+  const methods = recommendRecoveryMethods({ sceneType: activeSession.sceneType, hour: new Date().getHours() });
+  const recommended = methods.find(({ type }) => type === RECOVERY_METHOD_TYPES.OFF_SCREEN);
+  const secondary = methods.filter(({ type }) => type !== RECOVERY_METHOD_TYPES.OFF_SCREEN);
+  const pageElement = document.querySelector("#page");
+  pageElement.className = "page page--focus page--recovery-method-selection";
+  pageElement.innerHTML = `
+    <section class="recovery-method-selection" aria-labelledby="recovery-selection-title">
+      <header class="recovery-selection-header">
+        <p>给眼睛一点空白</p>
+        <h1 id="recovery-selection-title">选一种，慢慢来</h1>
+        <span>从屏幕移开一会儿就好。</span>
+      </header>
+      <button class="recovery-selection-primary" type="button" data-reminder-method="${recommended.type}">
+        <span class="recovery-method-icon recovery-method-icon--leaf">${renderIcon("recoveryLeaf", "recovery-method-symbol")}</span>
+        <span class="recovery-selection-primary-copy">
+          <small>推荐</small>
+          <strong>离屏远眺 <em>30 秒</em></strong>
+          <span>抬头看看远处</span>
+        </span>
+      </button>
+      <div class="recovery-selection-secondary" aria-label="其他恢复方式">
+        ${secondary.map((method) => `
+          <button type="button" data-reminder-method="${method.type}">
+            <span class="recovery-method-icon ${method.type === RECOVERY_METHOD_TYPES.BREATHING ? "recovery-method-icon--breathe" : "recovery-method-icon--motion"}">
+              ${renderIcon(method.type === RECOVERY_METHOD_TYPES.BREATHING ? "cloud" : "grass", "recovery-method-symbol")}
+            </span>
+            <strong>${method.type === RECOVERY_METHOD_TYPES.BREATHING ? "呼吸放松" : "眼动训练"}</strong>
+            <span>${method.type === RECOVERY_METHOD_TYPES.BREATHING ? "跟着呼吸，慢一点" : "轻轻移动视线"}</span>
+          </button>
+        `).join("")}
+      </div>
+      <button class="recovery-selection-later" type="button" data-postpone-reminder>稍后再说</button>
+    </section>
+  `;
+
+  document.querySelectorAll("[data-reminder-method]").forEach((button) => {
+    button.addEventListener("click", () => {
+      activeRecoveryReminder = null;
+      launchRecoveryMethod(button.dataset.reminderMethod, { origin: "reminder", returnTo: "focus" });
+    });
+  });
+  document.querySelector("[data-postpone-reminder]")?.addEventListener("click", () => {
+    const postponedUntil = new Date(Date.now() + 5 * 60_000).toISOString();
+    postponeRecoveryReminder(
+      activeRecoveryReminder.eyeUseSessionId,
+      activeRecoveryReminder.cadenceStartedAt,
+      activeRecoveryReminder.reminderNumber,
+      postponedUntil
+    );
+    activeRecoveryReminder = null;
+    window.location.hash = "focus";
   });
 }
 
@@ -1055,6 +1094,49 @@ function renderGuidedRecoveryResult(completed) {
   });
 }
 
+function routeOverdueRecoveryReminder(now = new Date().toISOString()) {
+  const activePageId = getActivePageId();
+  const protectedRecoveryPages = [
+    "recovery-method-selection",
+    "off-screen-recovery",
+    "guided-recovery",
+    "guided-recovery-complete",
+    "guided-recovery-incomplete",
+    "recovery-complete",
+    "recovery-incomplete"
+  ];
+
+  if (protectedRecoveryPages.includes(activePageId)) {
+    return false;
+  }
+
+  const records = loadLocalRecords();
+  const activeSession = getActiveEyeUseSession(records);
+  if (!activeSession) {
+    return false;
+  }
+
+  const reminderState = getRecoveryReminderState(activeSession, records.reminderEvents, now);
+  if (!reminderState.shouldShow) {
+    return false;
+  }
+
+  activeRecoveryReminder = {
+    eyeUseSessionId: activeSession.id,
+    cadenceStartedAt: reminderState.cadenceStartedAt,
+    reminderNumber: reminderState.reminderNumber
+  };
+  recordRecoveryReminderShown(
+    activeSession.id,
+    reminderState.cadenceStartedAt,
+    reminderState.reminderNumber,
+    undefined,
+    now
+  );
+  window.location.hash = "recovery-method-selection";
+  return true;
+}
+
 function renderRecoveryTab() {
   const records = loadLocalRecords();
   const activeSession = getActiveEyeUseSession(records);
@@ -1102,7 +1184,6 @@ function renderRecoveryTab() {
   }));
 }
 
-
 function refreshFocusTiming() {
   const activeSession = getActiveEyeUseSession(loadLocalRecords());
   const elapsedElement = document.querySelector("[data-focus-elapsed]");
@@ -1114,16 +1195,7 @@ function refreshFocusTiming() {
   }
 
   const timing = getEyeUseSessionTiming(activeSession);
-  const records = loadLocalRecords();
-  const reminderState = getRecoveryReminderState(activeSession, records.reminderEvents);
-
-  if (reminderState.shouldShow) {
-    activeRecoveryReminder = {
-      eyeUseSessionId: activeSession.id,
-      reminderNumber: reminderState.reminderNumber
-    };
-    recordRecoveryReminderShown(activeSession.id, reminderState.reminderNumber);
-    renderApp();
+  if (routeOverdueRecoveryReminder()) {
     return;
   }
 
@@ -1383,9 +1455,176 @@ function bindLocalDataActions() {
   });
 }
 
+function formatMetricDuration(minutes) {
+  const safeMinutes = Math.max(0, Math.round(Number(minutes) || 0));
+  if (safeMinutes < 60) return `${safeMinutes} 分钟`;
+  const hours = Math.floor(safeMinutes / 60);
+  const remainder = safeMinutes % 60;
+  return remainder ? `${hours} 小时 ${remainder} 分钟` : `${hours} 小时`;
+}
+
+function formatTimeSinceRecovery(minutes) {
+  if (!Number.isFinite(minutes)) return "暂无记录";
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${Math.floor(minutes)} 分钟`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时 ${Math.floor(minutes % 60)} 分钟`;
+  return `${Math.floor(minutes / (24 * 60))} 天`;
+}
+
+function renderPrimaryMetricCard({ type, title, score, status, hasData, explanation }) {
+  const displayScore = hasData ? score : "--";
+  return `
+    <article class="data-metric-card data-metric-card--${type}" aria-label="${title}：${hasData ? `${score} 分，${status}` : status}">
+      <div class="data-metric-heading">
+        <div>
+          <span>${title}</span>
+          <strong>${displayScore}</strong>
+        </div>
+        <button class="metric-help-button" type="button" data-open-metric-help aria-label="查看${title}指标解释">?</button>
+      </div>
+      <p class="data-metric-status">${status}</p>
+      <p class="data-metric-explanation">${explanation}</p>
+      <div class="data-score-track" aria-hidden="true"><span style="width:${hasData ? score : 0}%"></span></div>
+    </article>
+  `;
+}
+
+function renderTrendDay(day) {
+  const accessible = day.hasData
+    ? `${day.label}，用眼负荷 ${day.eyeUseLoad}，恢复节奏 ${day.recoveryRhythm}`
+    : `${day.label}，暂无记录`;
+  return `
+    <li class="trend-day ${day.isToday ? "is-today" : ""} ${day.hasData ? "" : "is-empty"}" aria-label="${accessible}">
+      <div class="trend-bars" aria-hidden="true">
+        ${day.hasData
+          ? `<span class="trend-bar trend-bar--load" style="height:${Math.max(5, day.eyeUseLoad)}%"></span>
+             <span class="trend-bar trend-bar--rhythm" style="height:${Math.max(5, day.recoveryRhythm)}%"></span>`
+          : `<span class="trend-empty-mark">--</span>`}
+      </div>
+      <span class="trend-day-label">${day.label}</span>
+      <small>${day.hasData ? `${day.eyeUseLoad} / ${day.recoveryRhythm}` : "无数据"}</small>
+    </li>
+  `;
+}
+
+function bindDataPageActions() {
+  const dialog = document.querySelector("#metrics-explanation-dialog");
+  document.querySelectorAll("[data-open-metric-help]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (typeof dialog?.showModal === "function") dialog.showModal();
+      else dialog?.setAttribute("open", "");
+    });
+  });
+  document.querySelector("[data-close-metric-help]")?.addEventListener("click", () => {
+    if (typeof dialog?.close === "function") dialog.close();
+    else dialog?.removeAttribute("open");
+  });
+  dialog?.addEventListener("click", (event) => {
+    if (event.target === dialog && typeof dialog.close === "function") dialog.close();
+  });
+}
+
+function renderDataPage() {
+  const pageElement = document.querySelector("#page");
+  const now = new Date();
+  const records = loadLocalRecords();
+  const today = calculateDailyEyeUseMetrics(records, now, now);
+  const trend = buildSevenDayTrend(records, now);
+  const conclusion = getTrendConclusion(trend);
+  pageElement.className = "page page--data";
+  pageElement.innerHTML = `
+    <header class="data-page-header">
+      <p>行为数据</p>
+      <h1 id="page-title">看见用眼与恢复的节奏</h1>
+      <span>根据本机计时与恢复记录估算，帮你找到下一次短休息。</span>
+    </header>
+
+    <section class="data-metric-stack" aria-label="今日核心指标">
+      ${renderPrimaryMetricCard({
+        type: "load",
+        title: "用眼负荷",
+        score: today.eyeUseLoad,
+        status: today.eyeUseLoadStatus,
+        hasData: today.hasData,
+        explanation: today.hasData
+          ? `${today.eyeUseLoadStatus === "偏高" || today.eyeUseLoadStatus.includes("休息") ? "当前连续用眼累积较多，适合安排一次短恢复。" : "当前记录下的连续用眼与累计时长仍比较温和。"}`
+          : "开始一次用眼计时后，这里会显示今天的行为估算。"
+      })}
+      ${renderPrimaryMetricCard({
+        type: "rhythm",
+        title: "恢复节奏",
+        score: today.recoveryRhythm,
+        status: today.recoveryRhythmStatus,
+        hasData: today.hasData,
+        explanation: today.hasData
+          ? `${today.recoveryRhythm >= 70 ? "最近的短恢复完成得较及时，继续保持轻松节奏。" : "完成几次提醒后的短恢复，节奏会逐渐更稳定。"}`
+          : "完成提醒后的短恢复后，这里会慢慢形成你的节奏。"
+      })}
+    </section>
+
+    <section class="today-summary-card" aria-labelledby="today-summary-title">
+      <div class="data-section-heading">
+        <div><p>今天</p><h2 id="today-summary-title">今日摘要</h2></div>
+        <span>${today.hasData ? "已按本地日期汇总" : "等待第一条记录"}</span>
+      </div>
+      <dl class="today-summary-grid">
+        <div><dt>累计用眼</dt><dd>${formatMetricDuration(today.totalEyeUseMinutes)}</dd></div>
+        <div><dt>恢复次数</dt><dd>${today.recoveryCount} 次</dd></div>
+        <div><dt>完成恢复</dt><dd>${today.completedRecoveryCount} 次</dd></div>
+        <div><dt>未完成恢复</dt><dd>${today.incompleteRecoveryCount} 次</dd></div>
+        <div><dt>最长连续用眼</dt><dd>${formatMetricDuration(today.longestContinuousEyeUseMinutes)}</dd></div>
+        <div><dt>距离上次恢复</dt><dd>${formatTimeSinceRecovery(today.minutesSinceLastRecovery)}</dd></div>
+      </dl>
+    </section>
+
+    <section class="trend-card" aria-labelledby="trend-title">
+      <div class="data-section-heading">
+        <div><p class="trend-period-label">近七天</p><h2 id="trend-title">负荷与恢复趋势</h2></div>
+      </div>
+      <div class="trend-legend" aria-label="图例：蓝色表示用眼负荷，绿色表示恢复节奏">
+        <span><i class="trend-key trend-key--load"></i>用眼负荷</span>
+        <span><i class="trend-key trend-key--rhythm"></i>恢复节奏</span>
+      </div>
+      <ul class="trend-chart" aria-label="近 7 天用眼负荷与恢复节奏，每日数字依次为用眼负荷和恢复节奏">
+        ${trend.map(renderTrendDay).join("")}
+      </ul>
+      <p class="trend-conclusion">${conclusion}</p>
+    </section>
+
+    <p class="data-boundary-note">分数用于理解休息习惯，不用于判断身体状况。</p>
+
+    <dialog class="metrics-dialog" id="metrics-explanation-dialog" aria-labelledby="metrics-dialog-title">
+      <div class="metrics-dialog-content">
+        <button class="metrics-dialog-close" type="button" data-close-metric-help aria-label="关闭指标解释">×</button>
+        <p>指标说明</p>
+        <h2 id="metrics-dialog-title">这些数字从哪里来？</h2>
+        <section><h3>用眼负荷</h3><p>综合今日累计用眼、最长连续用眼、超过提醒间隔后的未恢复程度和夜间用眼估算。</p></section>
+        <section><h3>恢复节奏</h3><p>综合提醒后完成情况、今日恢复覆盖、恢复间隔稳定性和连续坚持天数估算。</p></section>
+        <strong>这些指标根据用眼计时和恢复记录估算，仅用于帮助建立用眼休息习惯，不代表医学检测结果。</strong>
+      </div>
+    </dialog>
+  `;
+  bindDataPageActions();
+}
+
 function renderPage(pageId) {
+  if (pageId === "data") { renderDataPage(); return; }
   if (pageId === "recovery") { renderRecoveryTab(); return; }
   const page = PAGES[pageId];
+  const homeStatuses = pageId === "home" ? getHomeIndicatorStatuses(loadLocalRecords(), new Date()) : null;
+  const pageMetrics = homeStatuses
+    ? [
+        { label: "用眼负荷", value: homeStatuses.eyeUseLoad, icon: "pulse", tone: "green", displayMode: "status" },
+        {
+          label: "恢复节奏",
+          value: String(homeStatuses.completedRecoveryCount),
+          inlineUnit: "次",
+          icon: "coffee",
+          tone: "blue",
+          displayMode: "count"
+        }
+      ]
+    : page.metrics;
   const pageElement = document.querySelector("#page");
   pageElement.className = `page page--${pageId}`;
   pageElement.innerHTML = `
@@ -1407,7 +1646,7 @@ function renderPage(pageId) {
     </section>
 
     <section class="metric-grid" aria-label="当前状态概览">
-      ${page.metrics.map(renderMetricCard).join("")}
+      ${pageMetrics.map(renderMetricCard).join("")}
     </section>
 
     ${pageId === "home" ? renderEyeUseTimingPanel() : renderActionCard(page.alert)}
@@ -1435,20 +1674,11 @@ function renderPage(pageId) {
     bindLocalDataActions();
   }
 
-  if (pageId === "recovery") {
-    const launchRecovery = () => {
-      const activeSession = getActiveEyeUseSession(loadLocalRecords());
-      startOffScreenRecovery({ eyeUseSessionId: activeSession?.id || null, returnTo: "recovery" });
-    };
-    document.querySelector(".alert-card .soft-action--primary")?.addEventListener("click", launchRecovery);
-    document.querySelector(".quick-section .relax-item")?.addEventListener("click", launchRecovery);
-  }
-
 }
 
 function renderNavigation(activePageId) {
   const nav = document.querySelector("#bottom-nav");
-  const isImmersivePage = ["focus", "off-screen-recovery", "guided-recovery", "guided-recovery-complete", "guided-recovery-incomplete", "recovery-complete", "recovery-incomplete"].includes(activePageId);
+  const isImmersivePage = ["focus", "recovery-method-selection", "off-screen-recovery", "guided-recovery", "guided-recovery-complete", "guided-recovery-incomplete", "recovery-complete", "recovery-incomplete"].includes(activePageId);
   nav.hidden = isImmersivePage;
   if (isImmersivePage) {
     nav.innerHTML = "";
@@ -1482,6 +1712,10 @@ function renderNavigation(activePageId) {
 function renderApp() {
   const activePageId = getActivePageId();
 
+  if (routeOverdueRecoveryReminder()) {
+    return;
+  }
+
   if (homeStateRefreshTimer) {
     window.clearTimeout(homeStateRefreshTimer);
     homeStateRefreshTimer = null;
@@ -1497,6 +1731,8 @@ function renderApp() {
 
   if (activePageId === "focus") {
     renderFocusPage();
+  } else if (activePageId === "recovery-method-selection") {
+    renderRecoveryMethodSelectionPage();
   } else if (activePageId === "off-screen-recovery") {
     renderOffScreenRecoveryPage();
   } else if (activePageId === "guided-recovery") {
@@ -1564,8 +1800,10 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
     renderApp();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && ["focus", "off-screen-recovery"].includes(getActivePageId())) {
-      renderApp();
+    if (document.visibilityState === "visible") {
+      if (!routeOverdueRecoveryReminder()) {
+        renderApp();
+      }
     }
   });
   renderApp();

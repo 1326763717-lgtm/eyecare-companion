@@ -101,7 +101,6 @@ function getActiveRecoveryRewardLevel(records, recoveryState, now) {
   return hasRecentActiveCompletion ? "none" : "small";
 }
 
-
 function normalizeSceneType(sceneType) {
   return SCENE_TYPES.includes(sceneType) ? sceneType : "custom";
 }
@@ -113,6 +112,35 @@ function normalizeReminderInterval(value) {
     interval <= MAX_REMINDER_INTERVAL_MINUTES
     ? interval
     : DEFAULT_REMINDER_INTERVAL_MINUTES;
+}
+
+function timestampMilliseconds(value) {
+  const milliseconds = Date.parse(value);
+  return Number.isFinite(milliseconds) ? milliseconds : null;
+}
+
+function getRecoveryCadenceStartedAt(session) {
+  const recordedCadenceStartedAt = timestampMilliseconds(session?.recoveryCadenceStartedAt);
+  if (recordedCadenceStartedAt !== null) return session.recoveryCadenceStartedAt;
+  return timestampMilliseconds(session?.startTime) !== null ? session.startTime : null;
+}
+
+function isReminderEventInCadence(event, eyeUseSessionId, cadenceStartedAt) {
+  if (event?.eyeUseSessionId !== eyeUseSessionId) return false;
+
+  const eventCadenceMilliseconds = timestampMilliseconds(event.cadenceStartedAt);
+  const cadenceMilliseconds = timestampMilliseconds(cadenceStartedAt);
+  if (eventCadenceMilliseconds !== null && cadenceMilliseconds !== null) {
+    return eventCadenceMilliseconds === cadenceMilliseconds;
+  }
+
+  // Legacy events did not persist a cadence identity. They only belong to a
+  // cadence when they were created on or after that cadence began.
+  const createdMilliseconds = timestampMilliseconds(event.createdAt);
+  return eventCadenceMilliseconds === null &&
+    cadenceMilliseconds !== null &&
+    createdMilliseconds !== null &&
+    createdMilliseconds >= cadenceMilliseconds;
 }
 
 function normalizeTime(value, fallback) {
@@ -250,8 +278,10 @@ export function startEyeUseSession(input = {}, storage = getBrowserStorage(), no
     durationMinutes: null,
     pausedAt: null,
     accumulatedPausedMilliseconds: 0,
+    pauseIntervals: [],
     activeReminderIntervalMinutes: normalizeReminderInterval(input.activeReminderIntervalMinutes),
     completedRecoveryCount: 0,
+    recoveryCadenceStartedAt: now,
     createdAt: now
   };
 
@@ -262,20 +292,27 @@ export function startEyeUseSession(input = {}, storage = getBrowserStorage(), no
 }
 
 export function getEyeUseSessionTiming(session, now = getNowIso()) {
-  const startMilliseconds = Date.parse(session?.startTime);
-  const currentMilliseconds = Date.parse(session?.pausedAt || session?.endTime || now);
+  const startMilliseconds = timestampMilliseconds(session?.startTime);
+  const currentMilliseconds = timestampMilliseconds(session?.pausedAt || session?.endTime || now);
   const pausedMilliseconds = Math.max(0, Number(session?.accumulatedPausedMilliseconds) || 0);
-  const elapsedMilliseconds = Math.max(0, currentMilliseconds - startMilliseconds - pausedMilliseconds);
+  const elapsedMilliseconds = startMilliseconds !== null && currentMilliseconds !== null
+    ? Math.max(0, currentMilliseconds - startMilliseconds - pausedMilliseconds)
+    : 0;
   const elapsedSeconds = Number.isFinite(elapsedMilliseconds) ? Math.floor(elapsedMilliseconds / 1000) : 0;
   const reminderSeconds = normalizeReminderInterval(session?.activeReminderIntervalMinutes) * 60;
-  const cadenceStartMilliseconds = Date.parse(session?.recoveryCadenceStartedAt || session?.startTime);
-  const cadenceElapsedMilliseconds = Math.max(0, currentMilliseconds - cadenceStartMilliseconds);
+  const cadenceStartedAt = getRecoveryCadenceStartedAt(session);
+  const cadenceStartMilliseconds = timestampMilliseconds(cadenceStartedAt);
+  const cadenceElapsedMilliseconds = cadenceStartMilliseconds !== null && currentMilliseconds !== null
+    ? Math.max(0, currentMilliseconds - cadenceStartMilliseconds)
+    : 0;
   const cadenceElapsedSeconds = Number.isFinite(cadenceElapsedMilliseconds)
     ? Math.floor(cadenceElapsedMilliseconds / 1000)
     : 0;
 
   return {
     elapsedSeconds,
+    cadenceStartedAt,
+    cadenceElapsedSeconds,
     secondsUntilRecovery: Math.max(0, reminderSeconds - cadenceElapsedSeconds),
     isPaused: Boolean(session?.pausedAt)
   };
@@ -284,31 +321,72 @@ export function getEyeUseSessionTiming(session, now = getNowIso()) {
 export function getRecoveryReminderState(session, reminderEvents = [], now = getNowIso()) {
   const timing = getEyeUseSessionTiming(session, now);
   const reminderSeconds = normalizeReminderInterval(session?.activeReminderIntervalMinutes) * 60;
-  const cadenceStartMilliseconds = Date.parse(session?.recoveryCadenceStartedAt || session?.startTime);
-  const currentMilliseconds = Date.parse(session?.pausedAt || session?.endTime || now);
-  const cadenceElapsedSeconds = Math.max(0, Math.floor((currentMilliseconds - cadenceStartMilliseconds) / 1000));
-  const reminderNumber = Math.floor(cadenceElapsedSeconds / reminderSeconds);
+  const reminderNumber = Math.floor(timing.cadenceElapsedSeconds / reminderSeconds);
   const wasShown = asArray(reminderEvents).some(
     (event) =>
       event.type === "reminder_shown" &&
-      event.eyeUseSessionId === session?.id &&
       event.reminderNumber === reminderNumber &&
-      Date.parse(event.createdAt) >= cadenceStartMilliseconds
+      isReminderEventInCadence(event, session?.id, timing.cadenceStartedAt)
   );
+  const postponedEvent = [...asArray(reminderEvents)].reverse().find(
+    (event) =>
+      event.type === "reminder_postponed" &&
+      event.reminderNumber === reminderNumber &&
+      isReminderEventInCadence(event, session?.id, timing.cadenceStartedAt)
+  );
+  const postponementExpired = postponedEvent &&
+    timestampMilliseconds(now) !== null &&
+    timestampMilliseconds(postponedEvent.postponedUntil) !== null &&
+    timestampMilliseconds(now) >= timestampMilliseconds(postponedEvent.postponedUntil);
 
   return {
     reminderNumber,
+    cadenceStartedAt: timing.cadenceStartedAt,
     shouldShow:
       Boolean(session?.id) &&
       session.endTime === null &&
       !timing.isPaused &&
       reminderNumber > 0 &&
-      !wasShown
+      (!wasShown || Boolean(postponementExpired))
   };
+}
+
+export function postponeRecoveryReminder(
+  eyeUseSessionId,
+  cadenceStartedAt,
+  reminderNumber,
+  postponedUntil,
+  storage = getBrowserStorage(),
+  now = getNowIso()
+) {
+  const records = loadLocalRecords(storage);
+  const existingEvent = records.reminderEvents.find(
+    (event) =>
+      event.type === "reminder_postponed" &&
+      event.reminderNumber === reminderNumber &&
+      isReminderEventInCadence(event, eyeUseSessionId, cadenceStartedAt)
+  );
+  const reminderEvent = {
+    ...existingEvent,
+    id: existingEvent?.id || createId("reminder-postponed"),
+    type: "reminder_postponed",
+    eyeUseSessionId,
+    cadenceStartedAt,
+    reminderNumber,
+    postponedUntil,
+    createdAt: existingEvent?.createdAt || now,
+    updatedAt: now
+  };
+  const reminderEvents = existingEvent
+    ? records.reminderEvents.map((event) => event.id === existingEvent.id ? reminderEvent : event)
+    : [...records.reminderEvents, reminderEvent];
+
+  return saveLocalRecords({ ...records, reminderEvents }, storage);
 }
 
 export function recordRecoveryReminderShown(
   eyeUseSessionId,
+  cadenceStartedAt,
   reminderNumber,
   storage = getBrowserStorage(),
   now = getNowIso()
@@ -317,8 +395,8 @@ export function recordRecoveryReminderShown(
   const alreadyRecorded = records.reminderEvents.some(
     (event) =>
       event.type === "reminder_shown" &&
-      event.eyeUseSessionId === eyeUseSessionId &&
-      event.reminderNumber === reminderNumber
+      event.reminderNumber === reminderNumber &&
+      isReminderEventInCadence(event, eyeUseSessionId, cadenceStartedAt)
   );
 
   if (alreadyRecorded) {
@@ -329,6 +407,7 @@ export function recordRecoveryReminderShown(
     id: createId("reminder"),
     type: "reminder_shown",
     eyeUseSessionId,
+    cadenceStartedAt,
     reminderNumber,
     createdAt: now
   };
@@ -433,7 +512,6 @@ export function completeGuidedRecovery(recoveryState, storage = getBrowserStorag
 export function exitGuidedRecovery(recoveryState, storage = getBrowserStorage(), now = getNowIso(), exitReason) {
   return finishGuidedRecovery(recoveryState, false, storage, now, exitReason);
 }
-
 
 export function getOffScreenRecoveryTiming(recoveryState, now = getNowIso()) {
   const elapsedMilliseconds = Date.parse(now) - Date.parse(recoveryState?.startTime);
@@ -635,10 +713,24 @@ export function endEyeUseSession(sessionId, storage = getBrowserStorage(), now =
 }
 
 function resumeEyeUseSessionSnapshot(session, now) {
-  const pauseDuration = Math.max(0, Date.parse(now) - Date.parse(session.pausedAt));
+  const resumeMilliseconds = timestampMilliseconds(now);
+  const pausedMilliseconds = timestampMilliseconds(session.pausedAt);
+  const pauseDuration = resumeMilliseconds !== null && pausedMilliseconds !== null
+    ? Math.max(0, resumeMilliseconds - pausedMilliseconds)
+    : 0;
+  const previousCadenceStartedAt = getRecoveryCadenceStartedAt(session);
+  const previousCadenceMilliseconds = timestampMilliseconds(previousCadenceStartedAt);
+  const recoveryCadenceStartedAt = previousCadenceMilliseconds !== null
+    ? new Date(previousCadenceMilliseconds + pauseDuration).toISOString()
+    : session.recoveryCadenceStartedAt;
   return {
     ...session,
     pausedAt: null,
+    recoveryCadenceStartedAt,
+    pauseIntervals: [
+      ...asArray(session.pauseIntervals),
+      { startTime: session.pausedAt, endTime: now }
+    ],
     accumulatedPausedMilliseconds:
       (Number(session.accumulatedPausedMilliseconds) || 0) + (Number.isFinite(pauseDuration) ? pauseDuration : 0)
   };
